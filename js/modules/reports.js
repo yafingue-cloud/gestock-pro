@@ -11,11 +11,24 @@
     reportId: 'stock_valuation',
     dateFrom: '',
     dateTo: '',
-    productId: ''
+    productId: '',
+    // Critères du Listing Produits Multi-Critères
+    lstIncludeStock: true,
+    lstShowCost: false,
+    lstShowBarcode: false,
+    lstStockLevel: 'ALL', // 'ALL' | 'in_stock' | 'out' | 'low' | 'normal' | 'over'
+    lstDormantMode: 'active', // 'active' | 'all' | 'dormant'
+    lstGroupBy: 'location', // 'none' | 'location' | 'family' | 'category' | 'supplier' | 'stock_level' | 'brand'
+    lstCategory: 'ALL',
+    lstFamily: 'ALL',
+    lstLocation: 'ALL',
+    lstSupplier: 'ALL',
+    lstSort: 'name' // 'name' | 'sku' | 'price_desc' | 'stock_asc' | 'stock_desc' | 'value_desc'
   };
 
   const CATALOG = [
     // A. GESTION DE STOCK
+    { id: 'stock_custom_listing', family: 'stock', title: 'Listing Produits Multi-Critères Personnalisable', desc: 'Catalogue / listing A4 avec ou sans stock, filtre par niveau de stock et regroupement (emplacement, famille, catégorie, fournisseur, marque).' },
     { id: 'stock_valuation', family: 'stock', title: 'État Général du Stock & Valorisation IAS 2', desc: 'Tous produits, quantités, CUMP, valeur CUMP vs FIFO, valeur de vente et marge potentielle.' },
     { id: 'stock_alerts', family: 'stock', title: 'État des Alertes & Réapprovisionnement', desc: 'Produits sous le seuil minimum ou en rupture avec quantités recommandées et coût estimé.' },
     { id: 'stock_movements', family: 'stock', title: 'Journal des Mouvements de Stock', desc: 'Toutes les entrées, sorties, ventes, corrections et transferts sur la période.' },
@@ -31,7 +44,9 @@
     { id: 'acc_treasury', family: 'accounting', title: 'Journal de Caisse & Trésorerie par Mode', desc: 'Synthèse et détail des encaissements par compte (Espèces 571, Mobile Money 5211, Carte, Virement, Chèque).' },
     { id: 'acc_clients_balance', family: 'accounting', title: 'Balance des Comptes Clients (Compte 411)', desc: 'Total facturé, réglé, avoirs, solde dû et plafond de crédit de chaque client.' },
     { id: 'acc_aging', family: 'accounting', title: 'Balance Âgée Détaillée des Créances', desc: 'Ancienneté des créances par client (Non échues, 1-30j, 31-60j, 61-90j, +90j).' },
-    { id: 'acc_margins', family: 'accounting', title: 'État des Marges & Rentabilité Commerciale', desc: 'Chiffre d\'affaires HT, Coût des marchandises vendues (IAS 2), marge brute et taux de marge par produit.' },
+    { id: 'acc_margins', family: 'accounting', title: 'État des Marges par Produit & Résultat Net', desc: 'CA HT, Coût de revient IAS 2, marge brute, taux de marge par produit et résultat net après dépenses.' },
+    { id: 'acc_sales_margin_detail', family: 'accounting', title: 'Marge Détaillée sur les Ventes (Factures / Tickets)', desc: 'Marge brute (FCFA et %) dégagée sur chaque vente de la période avec synthèse CA, CMV, Dépenses et Résultat Net.' },
+    { id: 'acc_expenses', family: 'accounting', title: 'État des Dépenses & Charges (Achats & Générales)', desc: 'Détail des frais accessoires liés aux achats et des dépenses d\'ordre général sur la période.' },
     { id: 'acc_syscohada', family: 'accounting', title: 'Brouillard Comptable SYSCOHADA / IFRS', desc: 'Écritures comptables équilibrées Débit / Crédit (411, 701, 4431, 571, 521).' },
     { id: 'acc_purchases_cn', family: 'accounting', title: 'État des Achats Fournisseurs & Avoirs', desc: 'Synthèse des bons de commande fournisseurs (BCF) et notes de crédit clients (AVR).' },
     { id: 'acc_suppliers_balance', family: 'accounting', title: 'Balance des Comptes Fournisseurs (401)', desc: 'Total facturé, réglé, solde dû et montants échus par fournisseur.' },
@@ -68,7 +83,119 @@
     let summaryCards = [];
     let subtitle = periodLabel;
 
-    if (reportId === 'stock_valuation') {
+    if (reportId === 'stock_custom_listing') {
+      const getStockLevelLabel = (p) => {
+        if (p.dormant) return 'En veille (stock = 0)';
+        if (p.stockQty <= 0) return 'Rupture (= 0)';
+        if (p.stockQty <= p.minStock) return 'Critique (≤ min)';
+        if (p.maxStock > 0 && p.stockQty >= p.maxStock) return 'Surstock (≥ max)';
+        return 'Stock Normal';
+      };
+
+      let list = (state.products || []).filter(p => {
+        if (filters.lstDormantMode === 'active' && (p.dormant || !p.active)) return false;
+        if (filters.lstDormantMode === 'dormant' && !p.dormant) return false;
+        if (filters.lstCategory !== 'ALL' && p.category !== filters.lstCategory) return false;
+        if (filters.lstFamily !== 'ALL' && (p.family || '') !== filters.lstFamily) return false;
+        if (filters.lstLocation !== 'ALL' && (p.location || '') !== filters.lstLocation) return false;
+        if (filters.lstSupplier !== 'ALL' && (p.supplier || '') !== filters.lstSupplier) return false;
+        if (filters.lstStockLevel === 'in_stock' && p.stockQty <= 0) return false;
+        if (filters.lstStockLevel === 'out' && p.stockQty > 0) return false;
+        if (filters.lstStockLevel === 'low' && p.stockQty > p.minStock) return false;
+        if (filters.lstStockLevel === 'normal' && (p.stockQty <= p.minStock || (p.maxStock > 0 && p.stockQty >= p.maxStock))) return false;
+        if (filters.lstStockLevel === 'over' && !(p.maxStock > 0 && p.stockQty >= p.maxStock)) return false;
+        return true;
+      });
+
+      list.sort((a, b) => {
+        if (filters.lstSort === 'sku') return (a.sku || '').localeCompare(b.sku || '');
+        if (filters.lstSort === 'price_desc') return (b.salePriceTTC || 0) - (a.salePriceTTC || 0);
+        if (filters.lstSort === 'stock_asc') return (a.stockQty || 0) - (b.stockQty || 0);
+        if (filters.lstSort === 'stock_desc') return (b.stockQty || 0) - (a.stockQty || 0);
+        if (filters.lstSort === 'value_desc') return V.getProductStockValue(b, method) - V.getProductStockValue(a, method);
+        return (a.name || '').localeCompare(b.name || '');
+      });
+
+      headers = ['SKU', 'Désignation'];
+      if (filters.lstShowBarcode) headers.push('Code-barres');
+      headers.push('Catégorie', 'Famille', 'Emplacement', 'Fournisseur');
+      if (filters.lstShowCost) headers.push('CUMP / Achat HT');
+      headers.push('Prix Vente TTC');
+      if (filters.lstIncludeStock) headers.push('Stock', 'Niveau', 'Valeur IAS 2');
+
+      const buildRow = (p) => {
+        const r = [p.sku, p.name];
+        if (filters.lstShowBarcode) r.push(p.barcode || '—');
+        r.push(p.category || '—', p.family || '—', p.location || 'Non affecté', p.supplier || '—');
+        if (filters.lstShowCost) r.push(fmt(p.cump || p.purchasePriceHT || 0));
+        r.push(fmt(p.salePriceTTC));
+        if (filters.lstIncludeStock) {
+          r.push(`${p.stockQty} ${p.unit}`, getStockLevelLabel(p), fmt(V.getProductStockValue(p, method)));
+        }
+        return r;
+      };
+
+      let totalUnits = 0;
+      let totalVal = 0;
+      list.forEach(p => {
+        totalUnits += Number(p.stockQty || 0);
+        totalVal += V.getProductStockValue(p, method);
+      });
+
+      const groupLabels = {
+        none: 'Sans regroupement',
+        location: 'Emplacement rayon',
+        family: 'Famille produit',
+        category: 'Catégorie',
+        supplier: 'Fournisseur',
+        stock_level: 'Niveau de stock',
+        brand: 'Marque'
+      };
+
+      if (filters.lstGroupBy === 'none') {
+        rows = list.map(buildRow);
+      } else {
+        const groups = new Map();
+        list.forEach(p => {
+          let gk = 'Non renseigné';
+          if (filters.lstGroupBy === 'location') gk = p.location || 'Sans emplacement';
+          else if (filters.lstGroupBy === 'family') gk = p.family || 'Sans famille';
+          else if (filters.lstGroupBy === 'category') gk = p.category || 'Sans catégorie';
+          else if (filters.lstGroupBy === 'supplier') gk = p.supplier || 'Sans fournisseur';
+          else if (filters.lstGroupBy === 'brand') gk = p.brand || 'Sans marque';
+          else if (filters.lstGroupBy === 'stock_level') gk = getStockLevelLabel(p);
+          if (!groups.has(gk)) groups.set(gk, []);
+          groups.get(gk).push(p);
+        });
+        const sortedKeys = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b));
+        rows = [];
+        sortedKeys.forEach(gk => {
+          const items = groups.get(gk);
+          const gQty = items.reduce((s, x) => s + Number(x.stockQty || 0), 0);
+          const gVal = items.reduce((s, x) => s + V.getProductStockValue(x, method), 0);
+          const groupTitle = filters.lstIncludeStock
+            ? `${groupLabels[filters.lstGroupBy]} : ${gk} — ${items.length} article(s) · Stock : ${gQty} u. · Valeur : ${fmt(gVal)}`
+            : `${groupLabels[filters.lstGroupBy]} : ${gk} — ${items.length} article(s)`;
+          rows.push({ __groupHeader: true, text: groupTitle });
+          items.forEach(p => rows.push(buildRow(p)));
+        });
+      }
+
+      const levelLabels = { ALL: 'Tous niveaux', in_stock: 'En stock (>0)', out: 'En rupture (=0)', low: 'Stock critique (≤min)', normal: 'Stock normal', over: 'Surstock (≥max)' };
+      subtitle = `Groupé par : ${groupLabels[filters.lstGroupBy]} · Stock : ${filters.lstIncludeStock ? 'Inclus (' + levelLabels[filters.lstStockLevel] + ')' : 'Masqué (Tarif seul)'}`;
+      summaryCards = [
+        { label: 'Articles listés', val: String(list.length) },
+        { label: 'Regroupement', val: groupLabels[filters.lstGroupBy] },
+        ...(filters.lstIncludeStock
+          ? [
+              { label: 'Total Unités', val: String(totalUnits) },
+              { label: `Valeur Stock (${method})`, val: fmt(totalVal) }
+            ]
+          : [
+              { label: 'Mode d\'édition', val: 'Catalogue sans stock' }
+            ])
+      ];
+    } else if (reportId === 'stock_valuation') {
       headers = ['SKU', 'Produit', 'Catégorie', 'Emplacement', 'Stock', 'CUMP HT', 'Val. CUMP', 'Val. FIFO', 'Val. Vente HT'];
       let totC = 0, totF = 0, totV = 0;
       const active = Store.getActiveProducts();
@@ -246,11 +373,51 @@
         return [r.sku, r.name, r.qty, fmt(r.rev), fmt(r.cost), fmt(m), `${pct}%`];
       });
       const gm = totRev - totCost;
+      const periodExpenses = (state.expenses || []).filter(e => inPeriod(e.date));
+      const totExp = periodExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+      const netProfit = gm - totExp;
       summaryCards = [
         { label: 'CA Net HT', val: fmt(totRev) },
-        { label: 'Coût Revient (CMV)', val: fmt(totCost) },
-        { label: 'Marge Brute Globale', val: fmt(gm) },
-        { label: 'Taux de Marge Moyen', val: (totRev > 0 ? Math.round((gm / totRev) * 1000) / 10 : 0) + '%' }
+        { label: 'Marge Brute (' + (totRev > 0 ? Math.round((gm / totRev) * 1000) / 10 : 0) + '%)', val: fmt(gm) },
+        { label: 'Dépenses Période', val: '−' + fmt(totExp) },
+        { label: 'Résultat Net Exploitat.', val: fmt(netProfit) }
+      ];
+    } else if (reportId === 'acc_sales_margin_detail') {
+      headers = ['Date', 'N° Vente', 'Type', 'Client', 'Opérateur', 'CA Net HT', 'Coût Revient IAS 2', 'Marge Brute HT', 'Marge %'];
+      const periodInvs = state.invoices.filter(i => inPeriod(i.date)).sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      let totRev = 0, totCost = 0;
+      rows = periodInvs.map(inv => {
+        const rev = Number(inv.totalHT || 0);
+        const cost = (inv.items || []).reduce((s, it) => s + Math.round(Number(it.qty || 0) * Number(it.unitCostHT || 0)), 0);
+        const margin = rev - cost;
+        const pct = rev > 0 ? Math.round((margin / rev) * 1000) / 10 : 0;
+        totRev += rev; totCost += cost;
+        return [F.formatDate(inv.date), inv.number, inv.saleType === 'credit' ? 'Crédit' : 'Comptant', inv.customerName, inv.user || '—', fmt(rev), fmt(cost), fmt(margin), `${pct}%`];
+      });
+      const gm = totRev - totCost;
+      const periodExp = (state.expenses || []).filter(e => inPeriod(e.date));
+      const expTotal = periodExp.reduce((s, e) => s + Number(e.amount || 0), 0);
+      summaryCards = [
+        { label: 'CA Net HT (' + periodInvs.length + ' ventes)', val: fmt(totRev) },
+        { label: 'Coût Revient IAS 2', val: fmt(totCost) },
+        { label: 'Marge Brute (' + (totRev > 0 ? Math.round((gm / totRev) * 1000) / 10 : 0) + '%)', val: fmt(gm) },
+        { label: 'Résultat Net (après dépenses)', val: fmt(gm - expTotal) }
+      ];
+    } else if (reportId === 'acc_expenses') {
+      headers = ['N° Pièce', 'Date', 'Nature', 'Catégorie (Cpte)', 'Libellé / Lien Achat', 'Bénéficiaire', 'Mode', 'Montant'];
+      const list = (state.expenses || []).filter(e => inPeriod(e.date)).sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+      let totAll = 0, totPur = 0, totGen = 0;
+      rows = list.map(e => {
+        const a = Number(e.amount || 0);
+        totAll += a;
+        if (e.type === 'purchase') totPur += a; else totGen += a;
+        return [e.number, F.formatDate(e.date), e.type === 'purchase' ? 'Liée Achat' : 'Générale', `${e.category} (${e.accountCode || '62'})`, `${e.label}${e.linkedDocNumber ? ' [' + e.linkedDocNumber + ']' : ''}`, e.beneficiary || '—', e.methodLabel || 'Espèces', fmt(a)];
+      });
+      summaryCards = [
+        { label: 'Total Dépenses', val: fmt(totAll) },
+        { label: 'Dépenses Achats', val: fmt(totPur) },
+        { label: 'Dépenses Générales', val: fmt(totGen) },
+        { label: 'Nombre d\'opérations', val: String(list.length) }
       ];
     } else if (reportId === 'acc_syscohada') {
       headers = ['Date', 'Jnl', 'Pièce', 'Compte', 'Tiers', 'Libellé', 'Débit', 'Crédit'];
@@ -413,7 +580,10 @@
           <tbody>
             ${reportData.rows.length === 0
               ? `<tr><td colspan="${reportData.headers.length}" style="text-align:center;color:#64748b;padding:18px;">Aucune donnée pour les critères sélectionnés.</td></tr>`
-              : reportData.rows.map(r => `<tr>${r.map(cell => `<td>${F.esc(cell)}</td>`).join('')}</tr>`).join('')
+              : reportData.rows.map(r => r && r.__groupHeader
+                ? `<tr style="background:#e2e8f0;font-weight:800;"><td colspan="${reportData.headers.length}" style="padding:6px 8px;color:#0f172a;">${F.esc(r.text)}</td></tr>`
+                : `<tr>${r.map(cell => `<td>${F.esc(cell)}</td>`).join('')}</tr>`
+              ).join('')
             }
           </tbody>
         </table>
@@ -452,9 +622,9 @@
       <div class="stack-md">
         <!-- Sélecteur de Famille d'États A4 -->
         <div class="tabs">
-          ${canStock ? `<button class="tab-btn ${filters.family === 'stock' ? 'active' : ''}" data-rfam="stock">États de Gestion de Stock (9)</button>` : ''}
-          ${canAcc ? `<button class="tab-btn ${filters.family === 'accounting' ? 'active' : ''}" data-rfam="accounting">États Comptables & Financiers (8)</button>` : ''}
-          ${canOps ? `<button class="tab-btn ${filters.family === 'operators' ? 'active' : ''}" data-rfam="operators">Performance Opérateurs & Utilisateurs (5)</button>` : ''}
+          ${canStock ? `<button class="tab-btn ${filters.family === 'stock' ? 'active' : ''}" data-rfam="stock">Gestion de Stock (${CATALOG.filter(x => x.family === 'stock').length})</button>` : ''}
+          ${canAcc ? `<button class="tab-btn ${filters.family === 'accounting' ? 'active' : ''}" data-rfam="accounting">Comptabilité, Marges & Dépenses (${CATALOG.filter(x => x.family === 'accounting').length})</button>` : ''}
+          ${canOps ? `<button class="tab-btn ${filters.family === 'operators' ? 'active' : ''}" data-rfam="operators">Performance Opérateurs (${CATALOG.filter(x => x.family === 'operators').length})</button>` : ''}
         </div>
 
         <div class="grid-12">
@@ -493,13 +663,97 @@
               </div>
             </div>
 
+            ${filters.reportId === 'stock_custom_listing' ? `
+              <!-- Panneau Multi-Critères du Listing Produits -->
+              <div class="card card-body-tight stack-sm" style="background:var(--bg-subtle);">
+                <div class="font-bold" style="font-size:13px;">Critères du Listing Produits Personnalisable</div>
+                <div class="form-grid-3" style="gap:8px;">
+                  <div class="form-group">
+                    <label class="form-label">Regrouper par</label>
+                    <select class="select" id="lst-groupby">
+                      <option value="none" ${filters.lstGroupBy === 'none' ? 'selected' : ''}>Aucun (liste simple)</option>
+                      <option value="location" ${filters.lstGroupBy === 'location' ? 'selected' : ''}>Emplacement rayon</option>
+                      <option value="family" ${filters.lstGroupBy === 'family' ? 'selected' : ''}>Famille produit</option>
+                      <option value="category" ${filters.lstGroupBy === 'category' ? 'selected' : ''}>Catégorie</option>
+                      <option value="supplier" ${filters.lstGroupBy === 'supplier' ? 'selected' : ''}>Fournisseur</option>
+                      <option value="stock_level" ${filters.lstGroupBy === 'stock_level' ? 'selected' : ''}>Niveau de stock</option>
+                      <option value="brand" ${filters.lstGroupBy === 'brand' ? 'selected' : ''}>Marque</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Filtre Niveau de stock</label>
+                    <select class="select" id="lst-level">
+                      <option value="ALL" ${filters.lstStockLevel === 'ALL' ? 'selected' : ''}>Tous les niveaux</option>
+                      <option value="in_stock" ${filters.lstStockLevel === 'in_stock' ? 'selected' : ''}>En stock (&gt; 0)</option>
+                      <option value="out" ${filters.lstStockLevel === 'out' ? 'selected' : ''}>En rupture (= 0)</option>
+                      <option value="low" ${filters.lstStockLevel === 'low' ? 'selected' : ''}>Stock critique (≤ min)</option>
+                      <option value="normal" ${filters.lstStockLevel === 'normal' ? 'selected' : ''}>Stock normal</option>
+                      <option value="over" ${filters.lstStockLevel === 'over' ? 'selected' : ''}>Surstock (≥ max)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Tri des produits</label>
+                    <select class="select" id="lst-sort">
+                      <option value="name" ${filters.lstSort === 'name' ? 'selected' : ''}>Nom (A → Z)</option>
+                      <option value="sku" ${filters.lstSort === 'sku' ? 'selected' : ''}>SKU / Référence</option>
+                      <option value="price_desc" ${filters.lstSort === 'price_desc' ? 'selected' : ''}>Prix Vente TTC décroissant</option>
+                      <option value="stock_asc" ${filters.lstSort === 'stock_asc' ? 'selected' : ''}>Stock croissant</option>
+                      <option value="stock_desc" ${filters.lstSort === 'stock_desc' ? 'selected' : ''}>Stock décroissant</option>
+                      <option value="value_desc" ${filters.lstSort === 'value_desc' ? 'selected' : ''}>Valeur stock décroissante</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Catégorie</label>
+                    <select class="select" id="lst-cat">
+                      <option value="ALL">Toutes catégories</option>
+                      ${(state.settings.referentials.categories || []).map(c => `<option value="${F.esc(c)}" ${filters.lstCategory === c ? 'selected' : ''}>${F.esc(c)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Famille</label>
+                    <select class="select" id="lst-fam">
+                      <option value="ALL">Toutes familles</option>
+                      ${(state.settings.referentials.families || []).map(f => `<option value="${F.esc(f)}" ${filters.lstFamily === f ? 'selected' : ''}>${F.esc(f)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Emplacement rayon</label>
+                    <select class="select" id="lst-loc">
+                      <option value="ALL">Tous emplacements</option>
+                      ${(state.settings.referentials.locations || []).map(l => `<option value="${F.esc(l)}" ${filters.lstLocation === l ? 'selected' : ''}>${F.esc(l)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Fournisseur</label>
+                    <select class="select" id="lst-sup">
+                      <option value="ALL">Tous fournisseurs</option>
+                      ${Array.from(new Set(state.products.map(p => p.supplier).filter(Boolean))).sort().map(s => `<option value="${F.esc(s)}" ${filters.lstSupplier === s ? 'selected' : ''}>${F.esc(s)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Produits en veille</label>
+                    <select class="select" id="lst-dorm">
+                      <option value="active" ${filters.lstDormantMode === 'active' ? 'selected' : ''}>Actifs uniquement</option>
+                      <option value="all" ${filters.lstDormantMode === 'all' ? 'selected' : ''}>Actifs + En veille</option>
+                      <option value="dormant" ${filters.lstDormantMode === 'dormant' ? 'selected' : ''}>En veille uniquement</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="row-wrap" style="gap:14px;padding-top:4px;font-size:12.5px;">
+                  <label class="row" style="gap:6px;cursor:pointer;"><input type="checkbox" id="lst-inc-stock" ${filters.lstIncludeStock ? 'checked' : ''} /> <strong>Prendre en compte / afficher le Stock & Valeur</strong></label>
+                  <label class="row" style="gap:6px;cursor:pointer;"><input type="checkbox" id="lst-show-cost" ${filters.lstShowCost ? 'checked' : ''} /> Afficher Prix Achat / CUMP</label>
+                  <label class="row" style="gap:6px;cursor:pointer;"><input type="checkbox" id="lst-show-bar" ${filters.lstShowBarcode ? 'checked' : ''} /> Afficher Code-barres EAN</label>
+                </div>
+              </div>
+            ` : ''}
+
             <!-- Synthèse KPI de l'état -->
             ${reportData.summaryCards.length > 0 ? `
-              <div style="display:grid;grid-template-columns:repeat(${Math.min(4, reportData.summaryCards.length)},minmax(0,1fr));gap:12px;">
+              <div class="grid-4">
                 ${reportData.summaryCards.map(sc => `
                   <div class="kpi-card">
                     <div class="kpi-label">${F.esc(sc.label)}</div>
-                    <div class="kpi-value money" style="font-size:17px;">${F.esc(sc.val)}</div>
+                    <div class="kpi-value money" style="font-size:16.5px;">${F.esc(sc.val)}</div>
                   </div>
                 `).join('')}
               </div>
@@ -510,7 +764,7 @@
               <div class="card-header">
                 <div>
                   <div class="card-title">${F.esc(reportData.meta.title)}</div>
-                  <div class="text-muted" style="font-size:12px;">${F.esc(reportData.subtitle)} · ${reportData.rows.length} ligne(s)</div>
+                  <div class="text-muted" style="font-size:12px;">${F.esc(reportData.subtitle)} · ${reportData.rows.filter(r => !(r && r.__groupHeader)).length} ligne(s)</div>
                 </div>
                 <span class="badge badge-info">Format A4 prêt</span>
               </div>
@@ -522,7 +776,10 @@
                   <tbody>
                     ${reportData.rows.length === 0
                       ? `<tr><td colspan="${reportData.headers.length}" class="text-center text-muted" style="padding:28px;">Aucune donnée pour les filtres actuels.</td></tr>`
-                      : reportData.rows.map(r => `<tr>${r.map(cell => `<td>${F.esc(cell)}</td>`).join('')}</tr>`).join('')
+                      : reportData.rows.map(r => r && r.__groupHeader
+                        ? `<tr style="background:var(--primary-soft);font-weight:700;"><td colspan="${reportData.headers.length}" style="color:var(--primary-dark);">${F.esc(r.text)}</td></tr>`
+                        : `<tr>${r.map(cell => `<td>${F.esc(cell)}</td>`).join('')}</tr>`
+                      ).join('')
                     }
                   </tbody>
                 </table>
@@ -540,11 +797,38 @@
     const rp = container.querySelector('#rep-prod');
     if (rp) rp.addEventListener('change', (e) => { filters.productId = e.target.value; render(container); });
 
+    // Handlers des critères du Listing Produits Multi-Critères
+    const bindLst = (id, key, isBool) => {
+      const el = container.querySelector(id);
+      if (el) el.addEventListener('change', (e) => {
+        filters[key] = isBool ? e.target.checked : e.target.value;
+        render(container);
+      });
+    };
+    bindLst('#lst-groupby', 'lstGroupBy', false);
+    bindLst('#lst-level', 'lstStockLevel', false);
+    bindLst('#lst-sort', 'lstSort', false);
+    bindLst('#lst-cat', 'lstCategory', false);
+    bindLst('#lst-fam', 'lstFamily', false);
+    bindLst('#lst-loc', 'lstLocation', false);
+    bindLst('#lst-sup', 'lstSupplier', false);
+    bindLst('#lst-dorm', 'lstDormantMode', false);
+    bindLst('#lst-inc-stock', 'lstIncludeStock', true);
+    bindLst('#lst-show-cost', 'lstShowCost', true);
+    bindLst('#lst-show-bar', 'lstShowBarcode', true);
+
     container.querySelector('#rep-print-a4').addEventListener('click', () => printReportA4(reportData, state.settings));
     container.querySelector('#rep-export-csv').addEventListener('click', () => {
-      global.Gestock.CsvExport.downloadCSV(`etat-${filters.reportId}-${F.todayISO()}.csv`, reportData.headers, reportData.rows);
+      const csvRows = reportData.rows.filter(r => !(r && r.__groupHeader));
+      global.Gestock.CsvExport.downloadCSV(`etat-${filters.reportId}-${F.todayISO()}.csv`, reportData.headers, csvRows);
       global.Gestock.App.toast('État exporté en CSV.', 'success');
     });
+  }
+
+  function openCustomProductListing() {
+    filters.family = 'stock';
+    filters.reportId = 'stock_custom_listing';
+    global.Gestock.App.navigate('reports');
   }
 
   function printProductCardA4(productId) {
@@ -562,5 +846,5 @@
 
   global.Gestock = global.Gestock || {};
   global.Gestock.Modules = global.Gestock.Modules || {};
-  global.Gestock.Modules.Reports = { render, printProductCardA4, printDormantProductsA4 };
+  global.Gestock.Modules.Reports = { render, openCustomProductListing, printProductCardA4, printDormantProductsA4 };
 })(window);

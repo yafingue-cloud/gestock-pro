@@ -80,6 +80,11 @@
       n.nextProformaNumber = (n.nextProformaNumber || 1) + 1;
       return code;
     }
+    if (key === 'expense') {
+      const code = formatDocNumber(n.expensePrefix || 'DEP-2026-', n.nextExpenseNumber || 1, pad);
+      n.nextExpenseNumber = (n.nextExpenseNumber || 1) + 1;
+      return code;
+    }
     return uid(key);
   }
 
@@ -150,7 +155,11 @@
         { key: 'suppliers:create', label: 'Enregistrer une facture fournisseur', type: 'create' },
         { key: 'suppliers:payment', label: 'Enregistrer un règlement fournisseur', type: 'create' },
         { key: 'suppliers:remind', label: 'Effectuer une relance / modifier une échéance fournisseur', type: 'edit' },
-        { key: 'suppliers:delete', label: 'Supprimer une facture fournisseur', type: 'delete' }
+        { key: 'suppliers:delete', label: 'Supprimer une facture fournisseur', type: 'delete' },
+        { key: 'expenses:view', label: 'Visibilité du menu Dépenses & Charges', type: 'view' },
+        { key: 'expenses:create', label: 'Enregistrer une dépense (achat ou frais généraux)', type: 'create' },
+        { key: 'expenses:edit', label: 'Modifier une dépense enregistrée', type: 'edit' },
+        { key: 'expenses:delete', label: 'Supprimer une dépense (double confirmation)', type: 'delete' }
       ]
     },
     {
@@ -209,7 +218,7 @@
       permissions: [
         'dashboard:view', 'pos:view', 'pos:create', 'sales:view',
         'proformas:view', 'proformas:create', 'proformas:edit', 'proformas:convert',
-        'cash_deposits:view',
+        'cash_deposits:view', 'expenses:view', 'expenses:create',
         'products:view', 'customers:view', 'customers:create', 'customers:payment', 'customers:whatsapp'
       ]
     },
@@ -314,6 +323,7 @@
     if (!Array.isArray(target.supplierReminders)) target.supplierReminders = demo.supplierReminders;
     if (!Array.isArray(target.stockTransfers)) target.stockTransfers = demo.stockTransfers;
     if (!Array.isArray(target.proformas)) target.proformas = demo.proformas || [];
+    if (!Array.isArray(target.expenses)) target.expenses = demo.expenses || [];
     target.settings.referentials = Object.assign({}, def.referentials, target.settings.referentials || {});
     if (!Array.isArray(target.settings.referentials.locations)) target.settings.referentials.locations = def.referentials.locations;
     if (!Array.isArray(target.settings.referentials.families)) target.settings.referentials.families = def.referentials.families;
@@ -370,6 +380,21 @@
         });
       }
       target.version = 6;
+    }
+    if ((target.version || 1) < 7) {
+      if (target.settings.rolePermissions) {
+        ['admin', 'manager', 'cashier'].forEach(rk => {
+          if (Array.isArray(target.settings.rolePermissions[rk])) {
+            const toAdd = rk === 'cashier'
+              ? ['expenses:view', 'expenses:create']
+              : ['expenses:view', 'expenses:create', 'expenses:edit', 'expenses:delete'];
+            toAdd.forEach(p => {
+              if (!target.settings.rolePermissions[rk].includes(p)) target.settings.rolePermissions[rk].push(p);
+            });
+          }
+        });
+      }
+      target.version = 7;
     }
     // Conserver la session opérateur propre à ce poste en mode multi-postes
     const localUid = getLocalUserId();
@@ -2325,6 +2350,108 @@
     return { proforma: prf, invoice };
   }
 
+  /* ===================== DÉPENSES & CHARGES (ACHATS & GÉNÉRALES) ===================== */
+
+  function saveExpense({ id, date, type, category, accountCode, label, amount, method, reference, supplierId, linkedDocType, linkedDocId, beneficiary, notes }) {
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+
+    const expType = type === 'purchase' ? 'purchase' : 'general';
+    const cleanLabel = String(label || '').trim();
+    if (!cleanLabel) throw new Error('Le libellé de la dépense est obligatoire.');
+    const expAmount = V.roundMoney(Number(amount || 0), dec);
+    if (expAmount <= 0) throw new Error('Le montant de la dépense doit être supérieur à 0.');
+
+    const pmObj = state.settings.pos.paymentMethods.find(m => m.id === method) || state.settings.pos.paymentMethods[0];
+    let sup = supplierId ? (state.suppliers || []).find(s => s.id === supplierId) : null;
+    let linkedNum = '';
+    if (expType === 'purchase' && linkedDocId) {
+      if (linkedDocType === 'po') {
+        const po = (state.purchaseOrders || []).find(x => x.id === linkedDocId);
+        if (po) {
+          linkedNum = po.number;
+          if (!sup && po.supplierId) sup = (state.suppliers || []).find(s => s.id === po.supplierId);
+        }
+      } else if (linkedDocType === 'supplier_invoice') {
+        const si = (state.supplierInvoices || []).find(x => x.id === linkedDocId);
+        if (si) {
+          linkedNum = si.number;
+          if (!sup && si.supplierId) sup = (state.suppliers || []).find(s => s.id === si.supplierId);
+        }
+      }
+    }
+
+    state.expenses = state.expenses || [];
+    const existing = id ? state.expenses.find(e => e.id === id) : null;
+    if (existing) {
+      Object.assign(existing, {
+        date: date || existing.date,
+        type: expType,
+        category: String(category || (expType === 'purchase' ? 'Frais accessoires sur achat' : 'Frais généraux')).trim(),
+        accountCode: String(accountCode || (expType === 'purchase' ? '611' : '622')).trim(),
+        label: cleanLabel,
+        amount: expAmount,
+        method: pmObj ? pmObj.id : 'cash',
+        methodLabel: pmObj ? pmObj.label : 'Espèces',
+        reference: String(reference || '').trim(),
+        supplierId: expType === 'purchase' && sup ? sup.id : '',
+        supplierName: expType === 'purchase' && sup ? sup.name : '',
+        linkedDocType: expType === 'purchase' ? (linkedDocType || '') : '',
+        linkedDocId: expType === 'purchase' ? (linkedDocId || '') : '',
+        linkedDocNumber: expType === 'purchase' ? linkedNum : '',
+        beneficiary: String(beneficiary || '').trim(),
+        notes: String(notes || '').trim(),
+        updatedAt: new Date().toISOString(),
+        updatedBy: getCurrentUser().name
+      });
+      logAudit('EXPENSE_UPDATED', `Modification dépense ${existing.number} (${existing.type === 'purchase' ? 'Achat' : 'Générale'}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
+      notify('expense:updated');
+      return existing;
+    }
+
+    const expense = {
+      id: uid('exp'),
+      number: nextNumber('expense'),
+      date: date || F.todayISO(),
+      timestamp: new Date().toISOString(),
+      type: expType,
+      category: String(category || (expType === 'purchase' ? 'Frais accessoires sur achat' : 'Frais généraux')).trim(),
+      accountCode: String(accountCode || (expType === 'purchase' ? '611' : '622')).trim(),
+      label: cleanLabel,
+      amount: expAmount,
+      method: pmObj ? pmObj.id : 'cash',
+      methodLabel: pmObj ? pmObj.label : 'Espèces',
+      reference: String(reference || '').trim(),
+      supplierId: expType === 'purchase' && sup ? sup.id : '',
+      supplierName: expType === 'purchase' && sup ? sup.name : '',
+      linkedDocType: expType === 'purchase' ? (linkedDocType || '') : '',
+      linkedDocId: expType === 'purchase' ? (linkedDocId || '') : '',
+      linkedDocNumber: expType === 'purchase' ? linkedNum : '',
+      beneficiary: String(beneficiary || '').trim(),
+      notes: String(notes || '').trim(),
+      user: getCurrentUser().name,
+      userId: getCurrentUser().id
+    };
+
+    state.expenses.unshift(expense);
+    logAudit('EXPENSE_CREATED', `Enregistrement dépense ${expense.number} (${expType === 'purchase' ? 'Achat' : 'Générale'}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
+    global.Gestock.EventBus.emit('expense:created', { expense });
+    notify('expense:created');
+    return expense;
+  }
+
+  function deleteExpense(expenseId) {
+    state.expenses = state.expenses || [];
+    const idx = state.expenses.findIndex(e => e.id === expenseId);
+    if (idx === -1) throw new Error('Dépense introuvable.');
+    const removed = state.expenses[idx];
+    state.expenses.splice(idx, 1);
+    logAudit('EXPENSE_DELETED', `Suppression dépense ${removed.number} (${removed.label} — ${global.Gestock.Format.formatMoney(removed.amount, state.settings)})`);
+    notify('expense:deleted');
+    return removed;
+  }
+
   /* ===================== ACHATS & COMMANDES FOURNISSEURS ===================== */
 
   function saveSupplier(data) {
@@ -3164,6 +3291,8 @@
     saveProforma,
     deleteProforma,
     convertProformaToSale,
+    saveExpense,
+    deleteExpense,
     createStockCorrection,
     deleteStockCorrection,
     getProductStockHistory,

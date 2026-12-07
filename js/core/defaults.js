@@ -86,6 +86,8 @@
         nextTransferNumber: 2,
         proformaPrefix: 'PRF-2026-',
         nextProformaNumber: 2,
+        expensePrefix: 'DEP-2026-',
+        nextExpenseNumber: 3,
         padding: 4
       },
       pos: {
@@ -198,6 +200,7 @@
       cashDeposits: [],
       invoices: [],
       proformas: [],
+      expenses: [],
       payments: [],
       creditNotes: [],
       stockCorrections: [],
@@ -1059,8 +1062,55 @@
       }
     ];
 
+    const expenses = [
+      {
+        id: 'exp_1',
+        number: 'DEP-2026-0001',
+        date: daysAgo(5),
+        timestamp: new Date(Date.now() - 5 * 86400000).toISOString(),
+        type: 'purchase',
+        category: 'Transport & Fret Achat',
+        accountCode: '611',
+        label: 'Transport et manutention livraison Riz & Huile (BCF-2026-0001)',
+        amount: 45000,
+        method: 'cash',
+        methodLabel: 'Espèces',
+        reference: 'REC-TR-014',
+        supplierId: 'sup_1',
+        supplierName: 'Import Céréales Ouest SA',
+        linkedDocType: 'po',
+        linkedDocId: 'po_1',
+        linkedDocNumber: 'BCF-2026-0001',
+        beneficiary: 'Transporteur Diallo Express',
+        notes: 'Frais d\'acheminement port -> dépôt',
+        user: 'Aminata Ndiaye'
+      },
+      {
+        id: 'exp_2',
+        number: 'DEP-2026-0002',
+        date: daysAgo(3),
+        timestamp: new Date(Date.now() - 3 * 86400000).toISOString(),
+        type: 'general',
+        category: 'Loyer & Charges Locatives',
+        accountCode: '622',
+        label: 'Loyer mensuel magasin principal',
+        amount: 185000,
+        method: 'transfer',
+        methodLabel: 'Virement Bancaire',
+        reference: 'VIR-LOY-12',
+        supplierId: '',
+        supplierName: '',
+        linkedDocType: '',
+        linkedDocId: '',
+        linkedDocNumber: '',
+        beneficiary: 'SCI Immobilière Plateau',
+        notes: 'Échéance mensuelle boutique',
+        user: 'Moussa Coulibaly'
+      }
+    ];
+
     return {
-      version: 6,
+      version: 7,
       settings,
       products,
       customers,
@@ -1072,6 +1122,7 @@
       cashDeposits,
       invoices,
       proformas,
+      expenses,
       payments,
       creditNotes,
       stockCorrections,

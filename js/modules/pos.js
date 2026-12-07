@@ -254,7 +254,28 @@
     const remainingCredit = posState.saleType === 'credit' ? Math.max(0, totals.totalTTC - Math.min(totals.totalTTC, totalTendered)) : 0;
     const willExceedLimit = custSummary && custSummary.creditLimit > 0 && (custSummary.balanceDue + remainingCredit > custSummary.creditLimit);
 
+    const cartCount = posState.cart.reduce((s, c) => s + c.qty, 0);
+
     container.innerHTML = `
+      <!-- Barre rapide mobile collée en haut : bascule immédiate Comptant / Crédit + client + saut au panier -->
+      <div class="pos-mobile-quickbar" id="pos-mobile-quickbar">
+        <div class="pos-mob-switch">
+          <button type="button" class="btn btn-sm ${posState.saleType === 'cash' ? 'btn-success' : 'btn-ghost'}" id="mob-mode-cash">Comptant</button>
+          <button type="button" class="btn btn-sm ${posState.saleType === 'credit' ? 'btn-primary' : 'btn-ghost'}" id="mob-mode-credit">À Crédit</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-soft-primary" id="mob-jump-cart" style="flex-shrink:0;">
+          Panier (${cartCount}) · <span class="money">${fmt(totals.totalTTC)}</span> ↓
+        </button>
+        ${posState.saleType === 'credit' ? `
+          <div style="grid-column:1 / -1;width:100%;">
+            <select class="select" id="mob-pos-customer" style="padding:7px 10px;font-size:14px;min-height:40px;${!posState.customerId ? 'border-color:var(--warning);background:var(--warning-soft);' : ''}">
+              <option value="" ${!posState.customerId ? 'selected' : ''}>-- Choisir le client à crédit (obligatoire) --</option>
+              ${creditCustomers.map(c => `<option value="${F.esc(c.id)}" ${posState.customerId === c.id ? 'selected' : ''}>${F.esc(c.name)} (${F.esc(c.code)})</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+      </div>
+
       <div class="pos-layout">
         <!-- COLONNE GAUCHE : Saisie assistée & Catalogue fluide -->
         <div class="pos-catalog">
@@ -282,7 +303,7 @@
         </div>
 
         <!-- COLONNE DROITE : Panier & Règlement Multi-Modes -->
-        <aside class="pos-cart">
+        <aside class="pos-cart" id="pos-cart-section">
           <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
             <div class="row-between">
               <div class="font-bold" style="font-size:14.5px;">Panier <span class="badge badge-primary" style="margin-left:4px;">${posState.cart.reduce((s, c) => s + c.qty, 0)}</span></div>
@@ -535,18 +556,34 @@
       });
     }
 
-    container.querySelector('#mode-cash').addEventListener('click', () => {
+    const switchToCash = () => {
       posState.saleType = 'cash';
       if (!posState.customerId) posState.customerId = 'cust_walkin';
       render(container);
-    });
-    container.querySelector('#mode-credit').addEventListener('click', () => {
+    };
+    const switchToCredit = () => {
       posState.saleType = 'credit';
       if (posState.customerId === 'cust_walkin' || !creditCustomers.find(c => c.id === posState.customerId)) {
         posState.customerId = '';
       }
       render(container);
-    });
+    };
+
+    container.querySelector('#mode-cash').addEventListener('click', switchToCash);
+    container.querySelector('#mode-credit').addEventListener('click', switchToCredit);
+    const mobCash = container.querySelector('#mob-mode-cash');
+    const mobCredit = container.querySelector('#mob-mode-credit');
+    if (mobCash) mobCash.addEventListener('click', switchToCash);
+    if (mobCredit) mobCredit.addEventListener('click', switchToCredit);
+    const mobCust = container.querySelector('#mob-pos-customer');
+    if (mobCust) mobCust.addEventListener('change', (e) => { posState.customerId = e.target.value; render(container); });
+    const mobJump = container.querySelector('#mob-jump-cart');
+    if (mobJump) {
+      mobJump.addEventListener('click', () => {
+        const cartEl = container.querySelector('#pos-cart-section');
+        if (cartEl) cartEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
     container.querySelector('#pos-customer').addEventListener('change', (e) => {
       posState.customerId = e.target.value;
       render(container);

@@ -83,6 +83,13 @@
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9h.01M9 12h.01M9 15h.01"/></svg>'
     },
     {
+      id: 'expenses',
+      section: 'Fournisseurs & Achats',
+      label: 'Dépenses & Charges',
+      subtitle: 'Dépenses liées aux achats (fret, douane, transport) et frais généraux de fonctionnement',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>'
+    },
+    {
       id: 'customers',
       section: 'Clients & Crédit',
       label: 'Comptes Clients',
@@ -314,6 +321,7 @@
     else if (currentRoute === 'corrections') M.StockCorrections.render(mainEl);
     else if (currentRoute === 'purchases') M.Purchases.render(mainEl);
     else if (currentRoute === 'suppliers') M.Suppliers.render(mainEl);
+    else if (currentRoute === 'expenses') M.Expenses.render(mainEl);
     else if (currentRoute === 'customers') M.Customers.render(mainEl);
     else if (currentRoute === 'returns') M.Returns.render(mainEl);
     else if (currentRoute === 'reports') M.Reports.render(mainEl);
@@ -538,9 +546,248 @@
     navigate('settings');
   }
 
+  const PIN_UNLOCK_KEY = 'gestock_pin_unlocked_v1';
+  let deferredInstallPrompt = null;
+
+  function setupPwaInstall() {
+    if ('serviceWorker' in navigator && (global.location.protocol === 'https:' || global.location.hostname === '127.0.0.1' || global.location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    const topBtn = document.getElementById('topbar-install-pwa');
+    const sideBtn = document.getElementById('sidebar-install-pwa');
+
+    global.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (topBtn) topBtn.style.display = 'inline-flex';
+    });
+
+    global.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (topBtn) topBtn.style.display = 'none';
+      toast('GeStock Pro installé sur votre appareil !', 'success');
+    });
+
+    const triggerInstall = async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          if (topBtn) topBtn.style.display = 'none';
+        }
+        return;
+      }
+
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      openModal({
+        title: 'Installer GeStock Pro (Icône Bureau / Téléphone)',
+        size: 'modal-sm',
+        body: `
+          <div class="stack-md" style="font-size:13px;line-height:1.55;">
+            <p class="text-secondary" style="margin:0;">Installez <strong>GeStock Pro</strong> comme une véritable application avec son icône directement sur votre écran d'accueil ou votre Bureau Windows :</p>
+            ${isIos ? `
+              <div style="padding:10px 12px;border-radius:8px;background:var(--primary-soft);border:1px solid var(--primary-border);">
+                <strong>Sur iPhone / iPad (Safari) :</strong>
+                <ol style="margin:6px 0 0 18px;padding:0;">
+                  <li>Appuyez sur le bouton <strong>Partager</strong> (carré avec flèche vers le haut) en bas de Safari.</li>
+                  <li>Choisissez <strong>« Sur l'écran d'accueil »</strong> puis <strong>Ajouter</strong>.</li>
+                </ol>
+              </div>
+            ` : `
+              <div style="padding:10px 12px;border-radius:8px;background:var(--primary-soft);border:1px solid var(--primary-border);">
+                <strong>Sur Téléphone Android (Chrome / Edge) :</strong>
+                <ol style="margin:6px 0 0 18px;padding:0;">
+                  <li>Appuyez sur le menu <strong>⋮</strong> en haut à droite du navigateur.</li>
+                  <li>Appuyez sur <strong>« Installer l'application »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</li>
+                </ol>
+              </div>
+              <div style="padding:10px 12px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);">
+                <strong>Sur Ordinateur PC (Chrome / Edge) :</strong>
+                <ol style="margin:6px 0 0 18px;padding:0;">
+                  <li>Cliquez sur l'icône <strong>Installer</strong> (écran avec flèche) à droite de la barre d'adresse (ou menu <strong>⋮ → Caster, enregistrer et partager → Installer GeStock Pro</strong>).</li>
+                  <li>Cochez <strong>« Créer un raccourci sur le Bureau »</strong>.</li>
+                </ol>
+              </div>
+            `}
+          </div>
+        `,
+        footer: '<button type="button" class="btn btn-primary" id="pwa-help-ok">Compris</button>',
+        onMount(m) {
+          m.querySelector('#pwa-help-ok').addEventListener('click', closeModal);
+        }
+      });
+    };
+
+    if (topBtn) topBtn.addEventListener('click', triggerInstall);
+    if (sideBtn) sideBtn.addEventListener('click', () => { closeSidebar(); triggerInstall(); });
+  }
+
+  function isPinUnlocked() {
+    try { return Boolean(global.sessionStorage.getItem(PIN_UNLOCK_KEY)); } catch { return false; }
+  }
+
+  function lockAppSession() {
+    try { global.sessionStorage.removeItem(PIN_UNLOCK_KEY); } catch { /* ignore */ }
+    showPinLockScreen();
+  }
+
+  function showPinLockScreen() {
+    const root = document.getElementById('pin-lock-root');
+    if (!root) return;
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    const state = Store.getState();
+    const s = state.settings;
+    const activeUsers = (state.users || []).filter(u => u.active !== false);
+    const currentU = Store.getCurrentUser();
+    const logoUrl = global.Gestock.Print && global.Gestock.Print.getCompanyLogoUrl(s);
+
+    let selectedUserId = (currentU && activeUsers.some(u => u.id === currentU.id)) ? currentU.id : (activeUsers[0] ? activeUsers[0].id : '');
+    let pinValue = '';
+    let errMsg = '';
+    let showHint = false;
+
+    function tryUnlock() {
+      const entered = String(pinValue || '').trim();
+      if (!entered) {
+        errMsg = 'Veuillez saisir votre code PIN.';
+        drawLock();
+        return;
+      }
+
+      // 1. Essayer l'utilisateur sélectionné
+      const selected = activeUsers.find(u => u.id === selectedUserId);
+      let matched = null;
+      if (selected && String(selected.pin || '') === entered) {
+        matched = selected;
+      } else {
+        // 2. Sinon vérifier si ce PIN correspond de façon unique à un autre utilisateur actif
+        const byPin = activeUsers.filter(u => u.pin && String(u.pin) === entered);
+        if (byPin.length === 1) matched = byPin[0];
+      }
+
+      if (!matched) {
+        pinValue = '';
+        errMsg = 'Code PIN incorrect. Veuillez réessayer.';
+        drawLock();
+        return;
+      }
+
+      try {
+        Store.switchUser(matched.id, entered);
+        try { global.sessionStorage.setItem(PIN_UNLOCK_KEY, matched.id); } catch { /* ignore */ }
+        root.innerHTML = '';
+        refreshChrome();
+        const firstAllowed = ROUTES.find(r => Store.hasPermission(r.id));
+        navigate(Store.hasPermission(currentRoute) ? currentRoute : (firstAllowed ? firstAllowed.id : 'dashboard'));
+        toast(`Bienvenue ${matched.name} !`, 'success');
+      } catch (e) {
+        pinValue = '';
+        errMsg = e.message || 'Code PIN incorrect.';
+        drawLock();
+      }
+    }
+
+    function drawLock() {
+      const dots = Array.from({ length: Math.max(4, pinValue.length) }, (_, i) =>
+        `<span style="width:13px;height:13px;border-radius:50%;display:inline-block;background:${i < pinValue.length ? 'var(--primary)' : '#cbd5e1'};transition:background 120ms;"></span>`
+      ).join('');
+
+      root.innerHTML = `
+        <div class="modal-backdrop" style="z-index:250;background:linear-gradient(145deg,#0f172a 0%,#1e3a8a 100%);padding:16px;align-items:center;">
+          <div class="modal modal-sm" style="max-width:400px;border-radius:18px;max-height:94dvh;" role="dialog" aria-modal="true">
+            <div class="modal-body stack-md" style="padding:22px 20px;">
+              <div class="text-center stack-sm" style="align-items:center;">
+                ${logoUrl ? `<img src="${logoUrl}" alt="Logo" style="width:62px;height:62px;object-fit:contain;border-radius:14px;background:#fff;border:1px solid var(--border);padding:4px;box-shadow:var(--shadow-sm);" />` : ''}
+                <div>
+                  <div style="font-size:18px;font-weight:800;color:var(--text-main);">${F.esc(s.company.tradeName || s.company.name || 'GeStock Pro')}</div>
+                  <div class="text-muted" style="font-size:12px;">Saisissez votre code d'accès (PIN) pour ouvrir le logiciel</div>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin:0;">
+                <label class="form-label" style="font-size:12px;">Utilisateur / Poste</label>
+                <select class="select" id="pin-user-sel">
+                  ${activeUsers.map(u => {
+                    const rDef = Store.ROLE_DEFINITIONS[u.role] || { label: u.role };
+                    return `<option value="${F.esc(u.id)}" ${selectedUserId === u.id ? 'selected' : ''}>${F.esc(u.name)} — ${F.esc(rDef.label)}</option>`;
+                  }).join('')}
+                </select>
+              </div>
+
+              <form id="pin-login-form" class="stack-sm">
+                <div style="display:flex;justify-content:center;gap:10px;padding:8px 0;">${dots}</div>
+                <input type="password" inputmode="numeric" pattern="[0-9]*" id="pin-code-input" class="input mono text-center" placeholder="Code PIN" value="${F.esc(pinValue)}" autocomplete="off" style="font-size:20px;letter-spacing:0.35em;font-weight:700;" />
+                ${errMsg ? `<div class="text-danger text-center" style="font-size:12px;font-weight:600;">${F.esc(errMsg)}</div>` : ''}
+
+                <!-- Pavé numérique tactile -->
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
+                  ${['1','2','3','4','5','6','7','8','9'].map(d => `<button type="button" class="btn btn-secondary" data-pin-digit="${d}" style="min-height:46px;font-size:18px;font-weight:700;">${d}</button>`).join('')}
+                  <button type="button" class="btn btn-ghost" id="pin-clear" style="min-height:46px;font-size:13px;">Effacer</button>
+                  <button type="button" class="btn btn-secondary" data-pin-digit="0" style="min-height:46px;font-size:18px;font-weight:700;">0</button>
+                  <button type="button" class="btn btn-ghost" id="pin-back" style="min-height:46px;font-size:18px;">⌫</button>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;">Accéder au logiciel</button>
+              </form>
+
+              <div class="text-center">
+                <button type="button" class="btn btn-ghost btn-sm" id="pin-toggle-hint" style="font-size:11.5px;color:var(--text-muted);">${showHint ? 'Masquer les codes par défaut' : 'Besoin des codes par défaut ?'}</button>
+                ${showHint ? `
+                  <div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:11.5px;color:var(--text-secondary);">
+                    Admin : <strong class="mono">1234</strong> · Gérant : <strong class="mono">2222</strong> · Caissier : <strong class="mono">1111</strong> · Magasinier : <strong class="mono">3333</strong>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const sel = root.querySelector('#pin-user-sel');
+      if (sel) sel.addEventListener('change', (e) => { selectedUserId = e.target.value; errMsg = ''; });
+
+      const inp = root.querySelector('#pin-code-input');
+      if (inp) {
+        if (global.innerWidth > 860) inp.focus();
+        inp.addEventListener('input', (e) => {
+          pinValue = e.target.value.replace(/\D/g, '').slice(0, 8);
+          errMsg = '';
+        });
+      }
+
+      root.querySelectorAll('[data-pin-digit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (pinValue.length < 8) {
+            pinValue += btn.dataset.pinDigit;
+            errMsg = '';
+            drawLock();
+          }
+        });
+      });
+
+      const clr = root.querySelector('#pin-clear');
+      if (clr) clr.addEventListener('click', () => { pinValue = ''; errMsg = ''; drawLock(); });
+      const bck = root.querySelector('#pin-back');
+      if (bck) bck.addEventListener('click', () => { pinValue = pinValue.slice(0, -1); errMsg = ''; drawLock(); });
+      const hnt = root.querySelector('#pin-toggle-hint');
+      if (hnt) hnt.addEventListener('click', () => { showHint = !showHint; drawLock(); });
+
+      root.querySelector('#pin-login-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        tryUnlock();
+      });
+    }
+
+    drawLock();
+  }
+
   function bootstrap() {
     global.Gestock.Store.init();
     global.Gestock.Extensions.initAll();
+    setupPwaInstall();
 
     // Synchroniser badges sidebar & rafraîchir si mise à jour distante (LAN / Supabase)
     global.Gestock.Store.subscribe((_, reason) => {
@@ -553,6 +800,10 @@
     const syncChip = document.getElementById('topbar-sync-chip');
     if (syncChip) {
       syncChip.addEventListener('click', () => openSettingsTab('sync'));
+    }
+    const lockBtn = document.getElementById('topbar-lock-btn');
+    if (lockBtn) {
+      lockBtn.addEventListener('click', () => lockAppSession());
     }
 
     const tenantChip = document.getElementById('topbar-tenant-chip');
@@ -637,6 +888,9 @@
     });
 
     navigate('dashboard');
+    if (!isPinUnlocked()) {
+      showPinLockScreen();
+    }
   }
 
   global.Gestock = global.Gestock || {};
@@ -649,6 +903,8 @@
     closeModal,
     confirmAction,
     doubleConfirmDelete,
+    lockAppSession,
+    showPinLockScreen,
     toast
   };
 

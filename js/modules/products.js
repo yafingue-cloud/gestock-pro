@@ -63,6 +63,7 @@
           </div>
           <div class="row" style="flex-wrap:wrap;">
             ${catalogView === 'dormant' ? '<button class="btn btn-soft-primary btn-sm" id="btn-print-dormant-a4">Imprimer État Produits en Veille (A4)</button>' : ''}
+            <button class="btn btn-soft-primary btn-sm" id="btn-print-custom-listing">Listing A4 Multi-Critères</button>
             ${canImport && catalogView === 'active' ? '<button class="btn btn-secondary btn-sm" id="btn-import-excel">Importer Excel (.xlsx / .csv)</button>' : ''}
             <button class="btn btn-secondary btn-sm" id="btn-export-products-csv">Exporter CSV</button>
             ${canCreate && catalogView === 'active' ? `<button class="btn btn-primary" id="btn-new-product">
@@ -215,6 +216,8 @@
     if (impBtn) impBtn.addEventListener('click', () => openExcelImportModal());
     const prDorm = container.querySelector('#btn-print-dormant-a4');
     if (prDorm) prDorm.addEventListener('click', () => global.Gestock.Modules.Reports.printDormantProductsA4());
+    const prCustLst = container.querySelector('#btn-print-custom-listing');
+    if (prCustLst) prCustLst.addEventListener('click', () => global.Gestock.Modules.Reports.openCustomProductListing());
 
     // Sélection multiple
     const chkAll = container.querySelector('#prod-check-all');
