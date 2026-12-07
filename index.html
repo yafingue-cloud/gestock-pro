@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeStock Pro — Gestion de Stock IAS 2, Caisse & Comptes Clients</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/print.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Navigation Latérale -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" id="brand-mark">GS</div>
+        <div class="brand-text">
+          <div class="brand-name truncate" id="sidebar-company-name">GeStock Pro</div>
+          <span class="brand-sub truncate" id="sidebar-company-sub">IAS 2 / SYSCOHADA</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <div class="norm-pill">
+          <span class="norm-dot"></span>
+          <span id="sidebar-norm-badge">IAS 2 (CUMP) · XOF · TVA 18%</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:11px;">
+          <span>GeStock Pro v1.0</span>
+          <span id="sidebar-ext-count">0 ext.</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Zone Principale -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <div class="page-title" id="topbar-title">Tableau de bord</div>
+            <div class="page-subtitle" id="topbar-subtitle">Vue synthétique de votre activité</div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="topbar-chip" id="topbar-sync-chip" title="Statut de la base partagée (Réseau Local LAN / Cloud Supabase) — Cliquer pour configurer" style="cursor:pointer;">
+            <span id="chip-sync-dot" style="width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block;"></span>
+            <strong id="chip-sync-label">Local</strong>
+          </button>
+          <div class="topbar-chip" id="topbar-valuation-chip" title="Méthode de valorisation des stocks (IAS 2)">
+            <span>IAS 2 :</span><strong id="chip-method">CUMP</strong>
+          </div>
+          <div class="topbar-chip" id="topbar-currency-chip" title="Devise et TVA configurées dans les Paramètres Généraux">
+            <strong id="chip-currency">FCFA</strong><span>· TVA</span><strong id="chip-vat">18%</strong>
+          </div>
+          <button class="topbar-chip" id="topbar-user-btn" title="Cliquer pour changer d'utilisateur / rôle (Admin, Gérant, Caissier, Magasinier)" style="cursor:pointer;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <strong id="chip-user-name">Admin</strong>
+            <span id="chip-user-role" class="badge badge-primary" style="padding:1px 6px;font-size:10.5px;">Admin</span>
+          </button>
+          <button class="btn btn-primary btn-sm" id="topbar-quick-pos">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M6 12h.01M10 12h.01M14 12h.01M6 16h8"/></svg>
+            Ouvrir Caisse
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content" id="main-content"></main>
+    </div>
+  </div>
+
+  <!-- Conteneur Modales -->
+  <div id="modal-root"></div>
+  <!-- Conteneur Modales de Confirmation & Double Confirmation -->
+  <div id="confirm-modal-root"></div>
+
+  <!-- Notifications Toast -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- Zone d'impression dédiée (Factures, Tickets, Reçus, Relevés, Codes-barres) -->
+  <div id="print-area"></div>
+
+  <!-- Noyau & Utilitaires -->
+  <script src="js/core/eventBus.js"></script>
+  <script src="js/core/storage.js"></script>
+  <script src="js/core/cloudSync.js"></script>
+  <script src="js/core/defaults.js"></script>
+  <script src="js/core/valuation.js"></script>
+  <script src="js/utils/formatters.js"></script>
+  <script src="js/utils/csvExport.js"></script>
+  <script src="js/utils/excelImport.js"></script>
+  <script src="js/utils/printTemplates.js"></script>
+  <script src="js/core/store.js"></script>
+  <script src="js/core/extensionManager.js"></script>
+
+  <!-- Extensions Officielles -->
+  <script src="js/extensions/ext-lots-fefo.js"></script>
+  <script src="js/extensions/ext-warehouses.js"></script>
+  <script src="js/extensions/ext-accounting.js"></script>
+  <script src="js/extensions/ext-barcodes.js"></script>
+  <script src="js/extensions/ext-webhooks.js"></script>
+  <script src="js/extensions/ext-loyalty.js"></script>
+
+  <!-- Modules Applicatifs -->
+  <script src="js/modules/dashboard.js"></script>
+  <script src="js/modules/products.js"></script>
+  <script src="js/modules/pos.js"></script>
+  <script src="js/modules/sales.js"></script>
+  <script src="js/modules/cashDeposits.js"></script>
+  <script src="js/modules/stock.js"></script>
+  <script src="js/modules/inventories.js"></script>
+  <script src="js/modules/stockCorrections.js"></script>
+  <script src="js/modules/purchases.js"></script>
+  <script src="js/modules/suppliers.js"></script>
+  <script src="js/modules/customers.js"></script>
+  <script src="js/modules/returns.js"></script>
+  <script src="js/modules/reports.js"></script>
+  <script src="js/modules/users.js"></script>
+  <script src="js/modules/settings.js"></script>
+  <script src="js/modules/extensionsUI.js"></script>
+
+  <!-- Point d'entrée -->
+  <script src="js/app.js"></script>
+</body>
+</html>

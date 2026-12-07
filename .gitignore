@@ -1,0 +1,8 @@
+# Données locales serveur LAN & secrets (ne pas publier sur Git)
+data/
+.env
+.env.local
+.vercel/
+.firebase/
+*.zip
+*.log

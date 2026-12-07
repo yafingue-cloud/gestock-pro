@@ -1,0 +1,15 @@
+# Ne jamais publier sur Vercel Edge les fichiers locaux, scripts Windows, bases locales ou schéma SQL
+data/
+supabase/
+docs/
+cloud-config.json
+firebase.json
+.firebaserc
+server.ps1
+*.bat
+*.ps1
+*.zip
+*.log
+.env
+.env.*
+README.md

@@ -1,0 +1,535 @@
+/**
+ * GeStock Pro — Contrôleur Principal, Routeur, Modales, Toasts & Raccourcis Clavier
+ */
+(function (global) {
+  'use strict';
+
+  const ROUTES = [
+    {
+      id: 'dashboard',
+      section: 'Pilotage',
+      label: 'Tableau de bord',
+      subtitle: 'Indicateurs clés, stocks IAS 2 et suivi des créances',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>'
+    },
+    {
+      id: 'pos',
+      section: 'Exploitation',
+      label: 'Caisse (POS)',
+      subtitle: 'Encaissement rapide comptant & ventes à crédit',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M6 12h.01M10 12h.01M14 12h.01M6 16h8"/></svg>'
+    },
+    {
+      id: 'sales',
+      section: 'Exploitation',
+      label: 'Liste des Ventes',
+      subtitle: 'Historique complet des ventes, modification et suppression sécurisée',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
+    },
+    {
+      id: 'cash_deposits',
+      section: 'Exploitation',
+      label: 'Versements Caisse',
+      subtitle: 'Saisie des versements des caissiers et suivi des écarts (manquants / excédents) par personne',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>'
+    },
+    {
+      id: 'products',
+      section: 'Exploitation',
+      label: 'Produits & Fiches',
+      subtitle: 'Catalogue complet, tarifs HT/TTC, codes EAN-13 et historique produit',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>'
+    },
+    {
+      id: 'stock',
+      section: 'Exploitation',
+      label: 'Stocks & IAS 2',
+      subtitle: 'Entrées/Sorties tracées, transferts inter-sites et valorisation CUMP/FIFO',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>'
+    },
+    {
+      id: 'inventories',
+      section: 'Exploitation',
+      label: 'Inventaires',
+      subtitle: 'Inventaire général (catégorie ou emplacement rayon) et inventaire partiel ciblé',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>'
+    },
+    {
+      id: 'corrections',
+      section: 'Exploitation',
+      label: 'Corrections de Stock',
+      subtitle: 'Corrections multi-produits en entrée, sortie ou mixte avec motif obligatoire',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>'
+    },
+    {
+      id: 'purchases',
+      section: 'Fournisseurs & Achats',
+      label: 'Achats & Commandes',
+      subtitle: 'Bons de commande fournisseurs (BCF) et réceptions automatiques IAS 2',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>'
+    },
+    {
+      id: 'suppliers',
+      section: 'Fournisseurs & Achats',
+      label: 'Comptes Fournisseurs',
+      subtitle: 'Soldes fournisseurs (401), règlements, échéancier et relances sur factures échues',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9h.01M9 12h.01M9 15h.01"/></svg>'
+    },
+    {
+      id: 'customers',
+      section: 'Clients & Crédit',
+      label: 'Comptes Clients',
+      subtitle: 'Ventes à crédit, factures détaillées, règlements et relevés Grand-Livre',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+    },
+    {
+      id: 'returns',
+      section: 'Clients & Crédit',
+      label: 'Avoirs & Retours',
+      subtitle: 'Notes de crédit clients, retours marchandises et réintégration en stock',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>'
+    },
+    {
+      id: 'reports',
+      section: 'États & Pilotage',
+      label: 'États & Impressions A4',
+      subtitle: 'Tous les états A4 : Stock IAS 2, Comptabilité SYSCOHADA et Performance Opérateurs',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>'
+    },
+    {
+      id: 'extensions',
+      section: 'Système',
+      label: 'Extensions & SDK',
+      subtitle: 'Modules complémentaires activables et architecture d\'extension',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6z"/></svg>'
+    },
+    {
+      id: 'settings',
+      section: 'Système',
+      label: 'Paramètres Généraux',
+      subtitle: 'Configuration complète de la société, devise, TVA, IAS 2 et règles métier',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+    }
+  ];
+
+  let currentRoute = 'dashboard';
+
+  function refreshChrome() {
+    const state = global.Gestock.Store.getState();
+    const s = state.settings;
+    const F = global.Gestock.Format;
+
+    // Identité sidebar + Logo de la structure
+    const title = s.company.tradeName || s.company.name || 'GeStock Pro';
+    const initials = title.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+    const brandMarkEl = document.getElementById('brand-mark');
+    const logoUrl = global.Gestock.Print && global.Gestock.Print.getCompanyLogoUrl(s);
+    if (brandMarkEl) {
+      if (logoUrl) {
+        brandMarkEl.innerHTML = `<img src="${logoUrl}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />`;
+        brandMarkEl.style.padding = '0';
+        brandMarkEl.style.background = '#fff';
+      } else {
+        brandMarkEl.textContent = initials || 'GS';
+      }
+    }
+    document.getElementById('sidebar-company-name').textContent = title;
+    document.getElementById('sidebar-company-sub').textContent = s.company.name;
+
+    // Badges normes & devise
+    document.getElementById('sidebar-norm-badge').textContent =
+      `IAS 2 (${s.finance.valuationMethod}) · ${s.finance.currencyCode} · TVA ${s.finance.defaultVatRate}%`;
+    document.getElementById('chip-method').textContent = s.finance.valuationMethod;
+    document.getElementById('chip-currency').textContent = s.finance.currencySymbol;
+    document.getElementById('chip-vat').textContent = s.finance.defaultVatRate + '%';
+    document.getElementById('sidebar-ext-count').textContent = `${global.Gestock.Extensions.getEnabled().length} ext.`;
+
+    // Utilisateur connecté & rôle (RBAC)
+    const Store = global.Gestock.Store;
+    const curUser = Store.getCurrentUser();
+    const roleDef = Store.ROLE_DEFINITIONS[curUser.role] || Store.ROLE_DEFINITIONS.admin;
+    const uNameEl = document.getElementById('chip-user-name');
+    const uRoleEl = document.getElementById('chip-user-role');
+    if (uNameEl) uNameEl.textContent = curUser.name.split(' ')[0];
+    if (uRoleEl) {
+      uRoleEl.textContent = roleDef.label;
+      uRoleEl.className = 'badge ' + roleDef.badge;
+    }
+    const quickPosBtn = document.getElementById('topbar-quick-pos');
+    if (quickPosBtn) quickPosBtn.style.display = Store.hasPermission('pos') ? '' : 'none';
+
+    // Alertes badges nav
+    const lowCount = state.products.filter(p => p.active && p.stockQty <= p.minStock).length;
+    const today = F.todayISO();
+    const overdueCount = state.invoices.filter(i => i.balanceDue > 0 && i.dueDate && i.dueDate < today).length;
+    const pendingPoCount = (state.purchaseOrders || []).filter(po => po.status === 'sent').length;
+    const overdueSupCount = (state.supplierInvoices || []).filter(i => i.balanceDue > 0 && i.dueDate && i.dueDate < today).length;
+    const cashierRecon = Store.getCashierReconciliation({});
+    const shortagePeopleCount = cashierRecon.rows.filter(r => r.variance < 0).length;
+
+    const allowedRoutes = ROUTES.filter(r => Store.hasPermission(r.id));
+
+    const navEl = document.getElementById('sidebar-nav');
+    let lastSection = '';
+    navEl.innerHTML = allowedRoutes.map(r => {
+      let sectionHtml = '';
+      if (r.section !== lastSection) {
+        sectionHtml = `<div class="nav-section-label">${F.esc(r.section)}</div>`;
+        lastSection = r.section;
+      }
+      let badge = '';
+      if (r.id === 'stock' && lowCount > 0) badge = `<span class="nav-badge warning">${lowCount}</span>`;
+      if (r.id === 'customers' && overdueCount > 0) badge = `<span class="nav-badge danger">${overdueCount}</span>`;
+      if (r.id === 'purchases' && pendingPoCount > 0) badge = `<span class="nav-badge warning">${pendingPoCount}</span>`;
+      if (r.id === 'suppliers' && overdueSupCount > 0) badge = `<span class="nav-badge danger">${overdueSupCount}</span>`;
+      if (r.id === 'cash_deposits' && shortagePeopleCount > 0) badge = `<span class="nav-badge danger">${shortagePeopleCount}</span>`;
+
+      return `
+        ${sectionHtml}
+        <button class="nav-item ${currentRoute === r.id ? 'active' : ''}" data-route="${r.id}">
+          ${r.icon}
+          <span>${F.esc(r.label)}</span>
+          ${badge}
+        </button>
+      `;
+    }).join('');
+
+    navEl.querySelectorAll('[data-route]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        navigate(btn.dataset.route);
+        document.getElementById('sidebar').classList.remove('open');
+      });
+    });
+  }
+
+  function navigate(routeId) {
+    if (!global.Gestock.Store.hasPermission(routeId)) {
+      toast('Accès non autorisé pour votre rôle actuel.', 'warning');
+      routeId = 'dashboard';
+    }
+    const route = ROUTES.find(r => r.id === routeId) || ROUTES[0];
+    currentRoute = route.id;
+
+    document.getElementById('topbar-title').textContent = route.label;
+    document.getElementById('topbar-subtitle').textContent = route.subtitle;
+
+    const mainEl = document.getElementById('main-content');
+    mainEl.classList.toggle('pos-mode', route.id === 'pos');
+
+    refreshChrome();
+    renderCurrentView();
+  }
+
+  function renderCurrentView() {
+    const mainEl = document.getElementById('main-content');
+    const M = global.Gestock.Modules;
+    if (currentRoute === 'dashboard') M.Dashboard.render(mainEl);
+    else if (currentRoute === 'pos') M.POS.render(mainEl);
+    else if (currentRoute === 'sales') M.Sales.render(mainEl);
+    else if (currentRoute === 'cash_deposits') M.CashDeposits.render(mainEl);
+    else if (currentRoute === 'products') M.Products.render(mainEl);
+    else if (currentRoute === 'stock') M.Stock.render(mainEl);
+    else if (currentRoute === 'inventories') M.Inventories.render(mainEl);
+    else if (currentRoute === 'corrections') M.StockCorrections.render(mainEl);
+    else if (currentRoute === 'purchases') M.Purchases.render(mainEl);
+    else if (currentRoute === 'suppliers') M.Suppliers.render(mainEl);
+    else if (currentRoute === 'customers') M.Customers.render(mainEl);
+    else if (currentRoute === 'returns') M.Returns.render(mainEl);
+    else if (currentRoute === 'reports') M.Reports.render(mainEl);
+    else if (currentRoute === 'extensions') M.ExtensionsUI.render(mainEl);
+    else if (currentRoute === 'settings') M.Settings.render(mainEl);
+  }
+
+  function openModal({ title, body, footer = '', size = '', onMount }) {
+    const root = document.getElementById('modal-root');
+    const F = global.Gestock.Format;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="active-modal-backdrop">
+        <div class="modal ${size}" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <div class="modal-title">${F.esc(title)}</div>
+            <button class="btn-icon" id="modal-x-close" aria-label="Fermer" style="font-size:20px;line-height:1;">×</button>
+          </div>
+          <div class="modal-body">${body}</div>
+          ${footer ? `<div class="modal-footer">${footer}</div>` : ''}
+        </div>
+      </div>
+    `;
+
+    const backdrop = root.querySelector('#active-modal-backdrop');
+    root.querySelector('#modal-x-close').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+
+    if (typeof onMount === 'function') {
+      onMount(backdrop);
+    }
+  }
+
+  function closeModal() {
+    const root = document.getElementById('modal-root');
+    if (root) root.innerHTML = '';
+  }
+
+  function closeConfirmModal() {
+    const root = document.getElementById('confirm-modal-root');
+    if (root) root.innerHTML = '';
+  }
+
+  /**
+   * Confirmation obligatoire pour toute opération métier
+   */
+  function confirmAction({ title = 'Confirmer l\'opération', message = 'Voulez-vous confirmer cette opération ?', details = [], confirmLabel = 'Confirmer', confirmClass = 'btn-primary', onConfirm }) {
+    const root = document.getElementById('confirm-modal-root');
+    const F = global.Gestock.Format;
+    if (!root) return;
+
+    const detailsHtml = details.length > 0 ? `
+      <div class="spec-grid" style="margin-top:12px;">
+        ${details.map(d => `<div class="spec-item"><div class="spec-label">${F.esc(d.label)}</div><div class="spec-value">${F.esc(d.value)}</div></div>`).join('')}
+      </div>
+    ` : '';
+
+    root.innerHTML = `
+      <div class="modal-backdrop" id="confirm-backdrop" style="z-index:160;">
+        <div class="modal modal-sm" role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <div class="modal-title">${F.esc(title)}</div>
+            <button class="btn-icon" id="cfm-x" style="font-size:20px;line-height:1;">×</button>
+          </div>
+          <div class="modal-body">
+            <p style="font-size:13.5px;color:var(--text-secondary);">${F.esc(message)}</p>
+            ${detailsHtml}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="cfm-cancel">Annuler</button>
+            <button type="button" class="btn ${F.esc(confirmClass)}" id="cfm-ok">${F.esc(confirmLabel)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => closeConfirmModal();
+    root.querySelector('#cfm-x').addEventListener('click', close);
+    root.querySelector('#cfm-cancel').addEventListener('click', close);
+    root.querySelector('#confirm-backdrop').addEventListener('click', (e) => { if (e.target.id === 'confirm-backdrop') close(); });
+    root.querySelector('#cfm-ok').addEventListener('click', () => {
+      close();
+      if (typeof onConfirm === 'function') onConfirm();
+    });
+  }
+
+  /**
+   * Double confirmation obligatoire en 2 étapes pour toute suppression
+   */
+  function doubleConfirmDelete({ title = 'Suppression sécurisée', itemName = 'cet élément', impactText = 'Cette action est irréversible.', onConfirm }) {
+    const root = document.getElementById('confirm-modal-root');
+    const F = global.Gestock.Format;
+    if (!root) return;
+
+    function renderStep1() {
+      root.innerHTML = `
+        <div class="modal-backdrop" id="confirm-backdrop" style="z-index:160;">
+          <div class="modal modal-sm" role="dialog" aria-modal="true">
+            <div class="modal-header" style="background:var(--danger-soft);">
+              <div class="modal-title text-danger">${F.esc(title)} — Étape 1 / 2</div>
+              <button class="btn-icon" id="dcfm-x" style="font-size:20px;line-height:1;">×</button>
+            </div>
+            <div class="modal-body stack-md">
+              <div style="font-size:13.5px;">Vous êtes sur le point de supprimer : <strong>${F.esc(itemName)}</strong></div>
+              <div style="padding:10px 12px;border-radius:8px;background:var(--warning-soft);border:1px solid var(--warning-border);font-size:12.5px;color:#92400e;">
+                <strong>Impact :</strong> ${F.esc(impactText)}
+              </div>
+              <div class="text-muted" style="font-size:12px;">Une seconde confirmation explicite vous sera demandée à l'étape suivante.</div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" id="dcfm-cancel">Annuler</button>
+              <button type="button" class="btn btn-danger" id="dcfm-next">Continuer (Étape 1/2) →</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#dcfm-x').addEventListener('click', closeConfirmModal);
+      root.querySelector('#dcfm-cancel').addEventListener('click', closeConfirmModal);
+      root.querySelector('#dcfm-next').addEventListener('click', renderStep2);
+    }
+
+    function renderStep2() {
+      root.innerHTML = `
+        <div class="modal-backdrop" id="confirm-backdrop" style="z-index:160;">
+          <div class="modal modal-sm" role="dialog" aria-modal="true">
+            <div class="modal-header" style="background:var(--danger-soft);">
+              <div class="modal-title text-danger">Double Confirmation Finale — Étape 2 / 2</div>
+              <button class="btn-icon" id="dcfm-x2" style="font-size:20px;line-height:1;">×</button>
+            </div>
+            <div class="modal-body stack-md">
+              <div style="font-size:13px;">Pour confirmer définitivement la suppression de <strong>${F.esc(itemName)}</strong>, saisissez <strong class="mono text-danger">SUPPRIMER</strong> ci-dessous :</div>
+              <input type="text" class="input mono" id="dcfm-keyword" placeholder="Tapez SUPPRIMER" autocomplete="off" />
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" id="dcfm-back">← Retour</button>
+              <button type="button" class="btn btn-danger" id="dcfm-final" disabled>Supprimer définitivement</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const kw = root.querySelector('#dcfm-keyword');
+      const finalBtn = root.querySelector('#dcfm-final');
+      kw.focus();
+      kw.addEventListener('input', () => {
+        finalBtn.disabled = kw.value.trim().toUpperCase() !== 'SUPPRIMER';
+      });
+      root.querySelector('#dcfm-x2').addEventListener('click', closeConfirmModal);
+      root.querySelector('#dcfm-back').addEventListener('click', renderStep1);
+      finalBtn.addEventListener('click', () => {
+        if (kw.value.trim().toUpperCase() !== 'SUPPRIMER') return;
+        closeConfirmModal();
+        if (typeof onConfirm === 'function') onConfirm();
+      });
+    }
+
+    renderStep1();
+  }
+
+  function toast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 200ms ease';
+      setTimeout(() => el.remove(), 220);
+    }, 3400);
+  }
+
+  function updateSyncChip(st) {
+    const dot = document.getElementById('chip-sync-dot');
+    const lbl = document.getElementById('chip-sync-label');
+    const btn = document.getElementById('topbar-sync-chip');
+    if (!dot || !lbl || !st) return;
+
+    if (st.mode === 'supabase') {
+      lbl.textContent = st.state === 'syncing' ? 'Cloud · Sync...' : (st.state === 'error' || st.state === 'offline' ? 'Cloud · Hors-ligne' : 'Cloud Supabase');
+      dot.style.background = st.state === 'error' || st.state === 'offline' ? '#dc2626' : (st.state === 'syncing' ? '#d97706' : '#059669');
+      if (btn) btn.title = st.error ? ('Supabase : ' + st.error) : (`Base Cloud Supabase connectée (v${st.version || 0})`);
+    } else if (st.mode === 'lan') {
+      lbl.textContent = st.state === 'syncing' ? 'LAN · Sync...' : (st.state === 'error' || st.state === 'offline' ? 'LAN · Hors-ligne' : 'Réseau LAN');
+      dot.style.background = st.state === 'error' || st.state === 'offline' ? '#dc2626' : (st.state === 'syncing' ? '#d97706' : '#2563eb');
+      const urls = (st.lanInfo && st.lanInfo.lanUrls && st.lanInfo.lanUrls.length) ? st.lanInfo.lanUrls.join(', ') : '';
+      if (btn) btn.title = st.error ? ('LAN : ' + st.error) : (`Base partagée Réseau Local active${urls ? ' — ' + urls : ''}`);
+    } else {
+      lbl.textContent = 'Local';
+      dot.style.background = '#94a3b8';
+      if (btn) btn.title = 'Stockage navigateur local — Cliquer pour configurer le Réseau LAN ou Supabase';
+    }
+  }
+
+  function isUserEditing() {
+    const modalRoot = document.getElementById('modal-root');
+    const cfmRoot = document.getElementById('confirm-modal-root');
+    if ((modalRoot && modalRoot.children.length > 0) || (cfmRoot && cfmRoot.children.length > 0)) return true;
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
+    return false;
+  }
+
+  function openSettingsTab(tabName) {
+    if (global.Gestock.Modules.Settings && typeof global.Gestock.Modules.Settings.setActiveTab === 'function') {
+      global.Gestock.Modules.Settings.setActiveTab(tabName);
+    }
+    navigate('settings');
+  }
+
+  function bootstrap() {
+    global.Gestock.Store.init();
+    global.Gestock.Extensions.initAll();
+
+    // Synchroniser badges sidebar & rafraîchir si mise à jour distante (LAN / Supabase)
+    global.Gestock.Store.subscribe((_, reason) => {
+      refreshChrome();
+      if (reason === 'state:remote_sync' && !isUserEditing()) {
+        renderCurrentView();
+      }
+    });
+
+    const syncChip = document.getElementById('topbar-sync-chip');
+    if (syncChip) {
+      syncChip.addEventListener('click', () => openSettingsTab('sync'));
+    }
+
+    const tenantChip = document.getElementById('topbar-tenant-chip');
+    if (tenantChip) {
+      tenantChip.addEventListener('click', () => {
+        if (global.Gestock.Auth) global.Gestock.Auth.openTenantSwitcherModal();
+      });
+    }
+
+    // Délégation CSP-compatible (remplace tout onclick="event.stopPropagation()" sans script inline)
+    const bindStopProp = (rootEl) => {
+      if (!rootEl || !rootEl.querySelectorAll) return;
+      rootEl.querySelectorAll('[data-stop-prop]').forEach((el) => {
+        if (el.dataset.stopPropBound) return;
+        el.dataset.stopPropBound = '1';
+        el.addEventListener('click', (e) => e.stopPropagation());
+      });
+    };
+    const mainContentEl = document.getElementById('main-content');
+    if (mainContentEl && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => bindStopProp(mainContentEl)).observe(mainContentEl, { childList: true, subtree: true });
+    }
+
+    if (global.Gestock.Sync) {
+      global.Gestock.Sync.onStatusChange(updateSyncChip);
+      global.Gestock.Sync.bootstrap().then((st) => {
+        updateSyncChip(st);
+        refreshChrome();
+        if (!isUserEditing()) renderCurrentView();
+      });
+    }
+
+    document.getElementById('topbar-quick-pos').addEventListener('click', () => navigate('pos'));
+    const userBtn = document.getElementById('topbar-user-btn');
+    if (userBtn) userBtn.addEventListener('click', () => global.Gestock.Modules.Users.openSwitchUserModal());
+    document.getElementById('mobile-menu-btn').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.toggle('open');
+    });
+
+    // Raccourcis clavier globaux pour une caisse ultra-fluide
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeModal();
+      } else if (e.key === 'F2' && currentRoute === 'pos') {
+        e.preventDefault();
+        global.Gestock.Modules.POS.focusSearch();
+      } else if (e.key === 'F4' && currentRoute === 'pos') {
+        e.preventDefault();
+        global.Gestock.Modules.POS.submitSale();
+      }
+    });
+
+    navigate('dashboard');
+  }
+
+  global.Gestock = global.Gestock || {};
+  global.Gestock.App = {
+    navigate,
+    openSettingsTab,
+    renderCurrentView,
+    refreshChrome,
+    openModal,
+    closeModal,
+    confirmAction,
+    doubleConfirmDelete,
+    toast
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
+})(window);
