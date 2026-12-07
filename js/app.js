@@ -114,6 +114,76 @@
 
   let currentRoute = 'dashboard';
 
+  function openSidebar() {
+    const sb = document.getElementById('sidebar');
+    const bd = document.getElementById('sidebar-backdrop');
+    if (sb) sb.classList.add('open');
+    if (bd) bd.classList.add('open');
+  }
+
+  function closeSidebar() {
+    const sb = document.getElementById('sidebar');
+    const bd = document.getElementById('sidebar-backdrop');
+    if (sb) sb.classList.remove('open');
+    if (bd) bd.classList.remove('open');
+  }
+
+  function renderMobileBottomNav(alertsCount) {
+    const host = document.getElementById('mobile-bottom-nav');
+    if (!host) return;
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+
+    const candidates = [
+      { id: 'dashboard', short: 'Accueil' },
+      { id: 'pos', short: 'Caisse' },
+      { id: 'products', short: 'Produits' },
+      { id: 'customers', short: 'Clients' }
+    ].filter(item => Store.hasPermission(item.id));
+
+    // Si moins de 4 onglets autorisés (ex. magasinier), compléter avec Stocks / Ventes
+    ['stock', 'sales', 'reports'].forEach(fallbackId => {
+      if (candidates.length < 4 && Store.hasPermission(fallbackId) && !candidates.some(c => c.id === fallbackId)) {
+        const r = ROUTES.find(x => x.id === fallbackId);
+        if (r) candidates.push({ id: r.id, short: fallbackId === 'stock' ? 'Stocks' : (fallbackId === 'sales' ? 'Ventes' : 'États') });
+      }
+    });
+
+    const isSecondaryRoute = !candidates.some(c => c.id === currentRoute);
+
+    host.innerHTML = candidates.map(item => {
+      const r = ROUTES.find(x => x.id === item.id);
+      const isActive = currentRoute === item.id;
+      return `
+        <button type="button" class="mob-nav-btn ${isActive ? 'active' : ''} ${item.id === 'pos' ? 'is-pos' : ''}" data-mob-route="${item.id}">
+          ${r ? r.icon : ''}
+          <span>${F.esc(item.short)}</span>
+        </button>
+      `;
+    }).join('') + `
+      <button type="button" class="mob-nav-btn ${isSecondaryRoute ? 'active' : ''}" id="mob-nav-more">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span>Menu</span>
+        ${alertsCount > 0 ? `<span class="mob-nav-dot">${alertsCount > 9 ? '9+' : alertsCount}</span>` : ''}
+      </button>
+    `;
+
+    host.querySelectorAll('[data-mob-route]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        closeSidebar();
+        navigate(btn.dataset.mobRoute);
+      });
+    });
+    const moreBtn = host.querySelector('#mob-nav-more');
+    if (moreBtn) {
+      moreBtn.addEventListener('click', () => {
+        const sb = document.getElementById('sidebar');
+        if (sb && sb.classList.contains('open')) closeSidebar();
+        else openSidebar();
+      });
+    }
+  }
+
   function refreshChrome() {
     const state = global.Gestock.Store.getState();
     const s = state.settings;
@@ -197,9 +267,12 @@
     navEl.querySelectorAll('[data-route]').forEach(btn => {
       btn.addEventListener('click', () => {
         navigate(btn.dataset.route);
-        document.getElementById('sidebar').classList.remove('open');
+        closeSidebar();
       });
     });
+
+    const totalAlerts = lowCount + overdueCount + overdueSupCount + shortagePeopleCount;
+    renderMobileBottomNav(totalAlerts);
   }
 
   function navigate(routeId) {
@@ -468,18 +541,27 @@
       });
     }
 
-    // Délégation CSP-compatible (remplace tout onclick="event.stopPropagation()" sans script inline)
-    const bindStopProp = (rootEl) => {
+    // Délégation CSP-compatible + centrage fluide de l'onglet actif sur mobile
+    const enhanceMainDom = (rootEl) => {
       if (!rootEl || !rootEl.querySelectorAll) return;
       rootEl.querySelectorAll('[data-stop-prop]').forEach((el) => {
         if (el.dataset.stopPropBound) return;
         el.dataset.stopPropBound = '1';
         el.addEventListener('click', (e) => e.stopPropagation());
       });
+      if (global.innerWidth <= 860) {
+        rootEl.querySelectorAll('.tabs .tab-btn.active').forEach((tabBtn) => {
+          if (tabBtn.dataset.scrolledIntoView) return;
+          tabBtn.dataset.scrolledIntoView = '1';
+          try {
+            tabBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          } catch { /* ignore */ }
+        });
+      }
     };
     const mainContentEl = document.getElementById('main-content');
     if (mainContentEl && typeof MutationObserver !== 'undefined') {
-      new MutationObserver(() => bindStopProp(mainContentEl)).observe(mainContentEl, { childList: true, subtree: true });
+      new MutationObserver(() => enhanceMainDom(mainContentEl)).observe(mainContentEl, { childList: true, subtree: true });
     }
 
     if (global.Gestock.Sync) {
@@ -494,14 +576,36 @@
     document.getElementById('topbar-quick-pos').addEventListener('click', () => navigate('pos'));
     const userBtn = document.getElementById('topbar-user-btn');
     if (userBtn) userBtn.addEventListener('click', () => global.Gestock.Modules.Users.openSwitchUserModal());
+
     document.getElementById('mobile-menu-btn').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.toggle('open');
+      const sb = document.getElementById('sidebar');
+      if (sb && sb.classList.contains('open')) closeSidebar();
+      else openSidebar();
     });
+    const sbClose = document.getElementById('sidebar-close-btn');
+    if (sbClose) sbClose.addEventListener('click', closeSidebar);
+    const sbBackdrop = document.getElementById('sidebar-backdrop');
+    if (sbBackdrop) sbBackdrop.addEventListener('click', closeSidebar);
+
+    // Geste tactile "glisser vers la gauche" pour fermer le menu tiroir sur mobile
+    const sidebarEl = document.getElementById('sidebar');
+    if (sidebarEl) {
+      let touchStartX = 0;
+      sidebarEl.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches[0]) touchStartX = e.touches[0].clientX;
+      }, { passive: true });
+      sidebarEl.addEventListener('touchend', (e) => {
+        if (e.changedTouches && e.changedTouches[0] && (touchStartX - e.changedTouches[0].clientX > 55)) {
+          closeSidebar();
+        }
+      }, { passive: true });
+    }
 
     // Raccourcis clavier globaux pour une caisse ultra-fluide
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeModal();
+        closeSidebar();
       } else if (e.key === 'F2' && currentRoute === 'pos') {
         e.preventDefault();
         global.Gestock.Modules.POS.focusSearch();

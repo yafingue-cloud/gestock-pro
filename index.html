@@ -2,7 +2,10 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>GeStock Pro — Gestion de Stock IAS 2, Caisse & Comptes Clients</title>
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/layout.css" />
@@ -11,6 +14,9 @@
 </head>
 <body>
   <div class="app-shell">
+    <!-- Fond sombre cliquable pour fermer le menu mobile -->
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
     <!-- Navigation Latérale -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
@@ -19,6 +25,7 @@
           <div class="brand-name truncate" id="sidebar-company-name">GeStock Pro</div>
           <span class="brand-sub truncate" id="sidebar-company-sub">IAS 2 / SYSCOHADA</span>
         </div>
+        <button class="sidebar-close-btn" id="sidebar-close-btn" aria-label="Fermer le menu">×</button>
       </div>
 
       <nav class="sidebar-nav" id="sidebar-nav"></nav>
@@ -72,6 +79,9 @@
       </header>
 
       <main class="main-content" id="main-content"></main>
+
+      <!-- Barre de navigation rapide mobile (visible uniquement sur smartphone/tablette) -->
+      <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Navigation rapide"></nav>
     </div>
   </div>
 
