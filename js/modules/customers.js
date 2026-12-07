@@ -231,7 +231,8 @@
                       <td class="mono text-muted">${F.esc(p.reference || '—')}</td>
                       <td class="mono" style="font-size:12px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join(', ') || '—'}</td>
                       <td class="text-right money font-bold text-success">${fmt(p.amount)}</td>
-                      <td class="text-right">
+                      <td class="text-right" style="white-space:nowrap;">
+                        ${Store.hasPermission('customers:payment') ? `<button class="btn btn-secondary btn-sm" data-edit-pay="${F.esc(p.id)}">Modifier</button>` : ''}
                         <button class="btn btn-soft-primary btn-sm" data-print-pay="${F.esc(p.id)}">Imprimer</button>
                       </td>
                     </tr>
@@ -321,6 +322,10 @@
         const inv = state.invoices.find(i => i.id === btn.dataset.payInv);
         if (inv) openPaymentModal(inv.customerId, inv.id);
       });
+    });
+
+    container.querySelectorAll('[data-edit-pay]').forEach(btn => {
+      btn.addEventListener('click', () => openEditPaymentModal(btn.dataset.editPay));
     });
 
     container.querySelectorAll('[data-print-pay]').forEach(btn => {
@@ -446,7 +451,10 @@
                     <td class="mono" style="font-size:12px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join(', ') || '—'}</td>
                     <td class="text-muted">${F.esc(p.notes || '—')}</td>
                     <td class="text-right money font-bold text-success">${fmt(p.amount)}</td>
-                    <td class="text-right"><button class="btn btn-soft-primary btn-sm" data-d-pay-print="${F.esc(p.id)}">Imprimer</button></td>
+                    <td class="text-right" style="white-space:nowrap;">
+                      ${Store.hasPermission('customers:payment') ? `<button class="btn btn-secondary btn-sm" data-d-pay-edit="${F.esc(p.id)}">Modifier</button>` : ''}
+                      <button class="btn btn-soft-primary btn-sm" data-d-pay-print="${F.esc(p.id)}">Imprimer</button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -596,6 +604,7 @@
       if (inv) global.Gestock.Print.printInvoiceA4(inv, c, state.settings);
     }));
     container.querySelectorAll('[data-d-inv-pay]').forEach(btn => btn.addEventListener('click', () => openPaymentModal(c.id, btn.dataset.dInvPay)));
+    container.querySelectorAll('[data-d-pay-edit]').forEach(btn => btn.addEventListener('click', () => openEditPaymentModal(btn.dataset.dPayEdit)));
     container.querySelectorAll('[data-d-pay-print]').forEach(btn => btn.addEventListener('click', () => {
       const pay = s.payments.find(p => p.id === btn.dataset.dPayPrint);
       if (pay) global.Gestock.Print.printPaymentReceipt(pay, c, state.settings);
@@ -1126,7 +1135,104 @@
     openModalUI();
   }
 
+  function openEditPaymentModal(paymentId) {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    const state = Store.getState();
+    const pay = (state.payments || []).find(p => p.id === paymentId);
+    if (!pay) return;
+    const fmt = (v) => F.formatMoney(v, state.settings);
+    const methods = state.settings.pos.paymentMethods.filter(m => m.enabled);
+    const custInvoices = state.invoices
+      .filter(i => i.customerId === pay.customerId)
+      .sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+    const currentTargetInv = (pay.allocations && pay.allocations.length === 1) ? pay.allocations[0].invoiceId : 'AUTO_FIFO';
+
+    global.Gestock.App.openModal({
+      title: `Modifier le Règlement Client — ${pay.receiptNumber}`,
+      body: `
+        <form id="edit-pay-form" class="stack-md">
+          <div style="padding:10px 12px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:12.5px;">
+            <strong>Client :</strong> ${F.esc(pay.customerName)} · <strong>Montant actuel :</strong> <span class="money font-bold">${fmt(pay.amount)}</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Date du règlement *</label>
+              <input type="date" class="input" name="date" value="${F.esc(pay.date)}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Montant encaissé (${F.esc(state.settings.finance.currencySymbol)}) *</label>
+              <input type="number" step="any" min="1" class="input num" name="amount" value="${pay.amount}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Mode de règlement *</label>
+              <select class="select" name="method">
+                ${methods.map(m => `<option value="${F.esc(m.id)}" ${pay.method === m.id ? 'selected' : ''}>${F.esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Référence (Chèque / Virement / Mobile Money)</label>
+              <input type="text" class="input mono" name="reference" value="${F.esc(pay.reference || '')}" />
+            </div>
+            <div class="form-group span-2">
+              <label class="form-label">Imputation sur facture</label>
+              <select class="select" name="targetInvoiceId">
+                <option value="AUTO_FIFO" ${currentTargetInv === 'AUTO_FIFO' ? 'selected' : ''}>Imputation automatique FIFO (factures les plus anciennes d'abord)</option>
+                ${custInvoices.map(i => `<option value="${F.esc(i.id)}" ${currentTargetInv === i.id ? 'selected' : ''}>${F.esc(i.number)} — Total ${fmt(i.totalTTC)} (Reste actuel : ${fmt(i.balanceDue)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group span-2">
+              <label class="form-label">Notes / Motif de modification</label>
+              <textarea class="textarea" name="notes">${F.esc(pay.notes || '')}</textarea>
+            </div>
+          </div>
+        </form>
+      `,
+      footer: `
+        <button type="button" class="btn btn-secondary" id="ep-cancel">Annuler</button>
+        <button type="submit" form="edit-pay-form" class="btn btn-primary">Enregistrer la modification</button>
+      `,
+      onMount(modalEl) {
+        modalEl.querySelector('#ep-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
+        modalEl.querySelector('#edit-pay-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const nextAmt = Number(fd.get('amount') || 0);
+          const methodObj = methods.find(m => m.id === fd.get('method'));
+          global.Gestock.App.confirmAction({
+            title: 'Confirmer la modification du règlement client',
+            message: `Voulez-vous modifier le règlement ${pay.receiptNumber} (${pay.customerName}) ? Les soldes des factures du client seront recalculés automatiquement.`,
+            details: [
+              { label: 'Ancien montant', value: fmt(pay.amount) },
+              { label: 'Nouveau montant', value: fmt(nextAmt) },
+              { label: 'Nouveau mode', value: methodObj ? methodObj.label : fd.get('method') },
+              { label: 'Date', value: F.formatDate(fd.get('date')) }
+            ],
+            confirmLabel: 'Confirmer la modification',
+            onConfirm: () => {
+              try {
+                Store.updatePayment(pay.id, {
+                  date: fd.get('date'),
+                  amount: nextAmt,
+                  method: fd.get('method'),
+                  reference: fd.get('reference'),
+                  targetInvoiceId: fd.get('targetInvoiceId'),
+                  notes: fd.get('notes')
+                });
+                global.Gestock.App.closeModal();
+                global.Gestock.App.toast(`Règlement ${pay.receiptNumber} modifié et soldes recalculés.`, 'success');
+                global.Gestock.App.renderCurrentView();
+              } catch (err) {
+                global.Gestock.App.toast(err.message, 'error');
+              }
+            }
+          });
+        });
+      }
+    });
+  }
+
   global.Gestock = global.Gestock || {};
   global.Gestock.Modules = global.Gestock.Modules || {};
-  global.Gestock.Modules.Customers = { render, openPaymentModal, openCustomerForm, openInvoiceDetailModal, openWhatsAppStatementModal };
+  global.Gestock.Modules.Customers = { render, openPaymentModal, openEditPaymentModal, openCustomerForm, openInvoiceDetailModal, openWhatsAppStatementModal };
 })(window);

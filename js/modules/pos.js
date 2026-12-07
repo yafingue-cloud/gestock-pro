@@ -221,7 +221,8 @@
         `;
       }
       if (checkoutBtn) {
-        checkoutBtn.disabled = !canSell || totals.lines.length === 0;
+        const hasCreditCustomer = Boolean(posState.customerId && posState.customerId !== 'cust_walkin');
+        checkoutBtn.disabled = !canSell || totals.lines.length === 0 || !hasCreditCustomer;
       }
     }
   }
@@ -239,11 +240,15 @@
     const creditCustomers = state.customers.filter(c => !c.isWalkIn);
     const canDiscount = Store.hasPermission('pos:discount');
 
-    if (posState.saleType === 'credit' && (posState.customerId === 'cust_walkin' || !state.customers.find(c => c.id === posState.customerId))) {
-      posState.customerId = creditCustomers[0] ? creditCustomers[0].id : 'cust_walkin';
+    if (posState.saleType === 'credit') {
+      if (posState.customerId === 'cust_walkin' || !creditCustomers.find(c => c.id === posState.customerId)) {
+        posState.customerId = '';
+      }
+    } else if (!state.customers.find(c => c.id === posState.customerId)) {
+      posState.customerId = 'cust_walkin';
     }
 
-    const selectedCustomer = state.customers.find(c => c.id === posState.customerId) || state.customers[0];
+    const selectedCustomer = posState.customerId ? (state.customers.find(c => c.id === posState.customerId) || null) : null;
     const custSummary = selectedCustomer && !selectedCustomer.isWalkIn ? Store.getCustomerSummary(selectedCustomer.id) : null;
     const totalTendered = getTotalTendered();
     const remainingCredit = posState.saleType === 'credit' ? Math.max(0, totals.totalTTC - Math.min(totals.totalTTC, totalTendered)) : 0;
@@ -290,12 +295,18 @@
             </div>
 
             <div>
-              <select class="select" id="pos-customer" style="padding:6px 10px;font-size:13px;">
+              <select class="select" id="pos-customer" style="padding:6px 10px;font-size:13px;${posState.saleType === 'credit' && !posState.customerId ? 'border-color:var(--warning);' : ''}">
                 ${posState.saleType === 'cash'
                   ? state.customers.map(c => `<option value="${F.esc(c.id)}" ${posState.customerId === c.id ? 'selected' : ''}>${F.esc(c.name)}${!c.isWalkIn ? ' (' + F.esc(c.code) + ')' : ''}</option>`).join('')
-                  : creditCustomers.map(c => `<option value="${F.esc(c.id)}" ${posState.customerId === c.id ? 'selected' : ''}>${F.esc(c.name)} (${F.esc(c.code)})</option>`).join('')
+                  : `<option value="" ${!posState.customerId ? 'selected' : ''}>-- Choisir un client à crédit (obligatoire) --</option>` +
+                    creditCustomers.map(c => `<option value="${F.esc(c.id)}" ${posState.customerId === c.id ? 'selected' : ''}>${F.esc(c.name)} (${F.esc(c.code)})</option>`).join('')
                 }
               </select>
+              ${posState.saleType === 'credit' && !posState.customerId ? `
+                <div style="margin-top:6px;padding:7px 10px;border-radius:6px;background:var(--warning-soft);border:1px solid var(--warning-border);font-size:11.5px;color:#92400e;">
+                  Sélectionnez le client concerné avant de valider la vente à crédit.
+                </div>
+              ` : ''}
               ${posState.saleType === 'credit' && custSummary ? `
                 <div style="margin-top:6px;padding:7px 10px;border-radius:6px;background:${willExceedLimit ? 'var(--danger-soft)' : 'var(--bg-subtle)'};border:1px solid ${willExceedLimit ? 'var(--danger-border)' : 'var(--border)'};font-size:11.5px;">
                   <div class="row-between">
@@ -526,12 +537,13 @@
 
     container.querySelector('#mode-cash').addEventListener('click', () => {
       posState.saleType = 'cash';
+      if (!posState.customerId) posState.customerId = 'cust_walkin';
       render(container);
     });
     container.querySelector('#mode-credit').addEventListener('click', () => {
       posState.saleType = 'credit';
-      if (posState.customerId === 'cust_walkin' && creditCustomers[0]) {
-        posState.customerId = creditCustomers[0].id;
+      if (posState.customerId === 'cust_walkin' || !creditCustomers.find(c => c.id === posState.customerId)) {
+        posState.customerId = '';
       }
       render(container);
     });
@@ -631,6 +643,12 @@
     const totalTendered = getTotalTendered();
     const fmt = (v) => F.formatMoney(v, state.settings);
 
+    // Contrôle strict : vente à crédit oblige à choisir explicitement un client
+    if (posState.saleType === 'credit' && (!posState.customerId || posState.customerId === 'cust_walkin')) {
+      global.Gestock.App.toast('Veuillez sélectionner un client avant de valider une vente à crédit.', 'error');
+      return;
+    }
+
     // Contrôle strict côté interface : vente comptant impossible si montant versé < totalTTC
     if (posState.saleType === 'cash' && totalTendered < totals.totalTTC) {
       global.Gestock.App.toast(
@@ -689,9 +707,10 @@
       const customer = state.customers.find(c => c.id === invoice.customerId);
       const fmt = (v) => F.formatMoney(v, state.settings);
 
-      // Réinitialiser panier & paiements
+      // Réinitialiser panier & paiements (et ne garder aucun client pré-sélectionné en mode crédit)
       posState.cart = [];
       posState.paymentSplits = [{ id: 'sp_' + Date.now(), method: enabledMethods[0].id, amount: '', reference: '' }];
+      if (posState.saleType === 'credit') posState.customerId = '';
       global.Gestock.App.renderCurrentView();
 
       global.Gestock.App.toast(`Vente ${invoice.number} validée avec succès.`, 'success');

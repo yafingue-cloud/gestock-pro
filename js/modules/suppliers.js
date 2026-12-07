@@ -237,7 +237,10 @@
                     <td class="mono text-muted">${F.esc(p.reference || '—')}</td>
                     <td class="mono" style="font-size:12px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join(', ') || '—'}</td>
                     <td class="text-right money font-bold text-success">${fmt(p.amount)}</td>
-                    <td class="text-right"><button class="btn btn-soft-primary btn-sm" data-print-spay="${F.esc(p.id)}">A4</button></td>
+                    <td class="text-right" style="white-space:nowrap;">
+                      ${canPay ? `<button class="btn btn-secondary btn-sm" data-edit-spay="${F.esc(p.id)}">Modifier</button>` : ''}
+                      <button class="btn btn-soft-primary btn-sm" data-print-spay="${F.esc(p.id)}">A4</button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -316,6 +319,7 @@
         }
       });
     }));
+    container.querySelectorAll('[data-edit-spay]').forEach(btn => btn.addEventListener('click', () => openEditSupplierPaymentModal(btn.dataset.editSpay)));
     container.querySelectorAll('[data-print-spay]').forEach(btn => btn.addEventListener('click', () => {
       const pay = payments.find(p => p.id === btn.dataset.printSpay);
       const sup = pay && suppliers.find(s => s.id === pay.supplierId);
@@ -393,7 +397,10 @@
                     <td class="mono text-muted">${F.esc(p.reference || '—')}</td>
                     <td class="mono" style="font-size:12px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join(', ') || '—'}</td>
                     <td class="text-right money font-bold text-success">${fmt(p.amount)}</td>
-                    <td class="text-right"><button class="btn btn-soft-primary btn-sm" data-sd-print-pay="${F.esc(p.id)}">A4</button></td>
+                    <td class="text-right" style="white-space:nowrap;">
+                      ${Store.hasPermission('suppliers:payment') ? `<button class="btn btn-secondary btn-sm" data-sd-edit-pay="${F.esc(p.id)}">Modifier</button>` : ''}
+                      <button class="btn btn-soft-primary btn-sm" data-sd-print-pay="${F.esc(p.id)}">A4</button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -468,6 +475,7 @@
     container.querySelectorAll('[data-sdtab]').forEach(b => b.addEventListener('click', () => { supplierSubTab = b.dataset.sdtab; render(container); }));
     container.querySelectorAll('[data-sd-rem]').forEach(b => b.addEventListener('click', () => openReminderModal(b.dataset.sdRem)));
     container.querySelectorAll('[data-sd-pay]').forEach(b => b.addEventListener('click', () => openSupplierPaymentModal(sup.id, b.dataset.sdPay)));
+    container.querySelectorAll('[data-sd-edit-pay]').forEach(b => b.addEventListener('click', () => openEditSupplierPaymentModal(b.dataset.sdEditPay)));
     container.querySelectorAll('[data-sd-print-pay]').forEach(b => b.addEventListener('click', () => {
       const p = s.payments.find(x => x.id === b.dataset.sdPrintPay);
       if (p) printSupplierPaymentA4(p, sup, state.settings);
@@ -814,7 +822,104 @@
     global.Gestock.Print.triggerPrint(html);
   }
 
+  function openEditSupplierPaymentModal(paymentId) {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    const state = Store.getState();
+    const pay = (state.supplierPayments || []).find(p => p.id === paymentId);
+    if (!pay) return;
+    const fmt = (v) => F.formatMoney(v, state.settings);
+    const methods = state.settings.pos.paymentMethods.filter(m => m.enabled);
+    const supInvoices = (state.supplierInvoices || [])
+      .filter(i => i.supplierId === pay.supplierId)
+      .sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+    const currentTargetInv = (pay.allocations && pay.allocations.length === 1) ? pay.allocations[0].invoiceId : 'AUTO_FIFO';
+
+    global.Gestock.App.openModal({
+      title: `Modifier le Règlement Fournisseur — ${pay.receiptNumber}`,
+      body: `
+        <form id="edit-spay-form" class="stack-md">
+          <div style="padding:10px 12px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:12.5px;">
+            <strong>Fournisseur :</strong> ${F.esc(pay.supplierName)} · <strong>Montant actuel :</strong> <span class="money font-bold">${fmt(pay.amount)}</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Date du règlement *</label>
+              <input type="date" class="input" name="date" value="${F.esc(pay.date)}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Montant réglé (${F.esc(state.settings.finance.currencySymbol)}) *</label>
+              <input type="number" step="any" min="1" class="input num" name="amount" value="${pay.amount}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Mode de règlement *</label>
+              <select class="select" name="method">
+                ${methods.map(m => `<option value="${F.esc(m.id)}" ${pay.method === m.id ? 'selected' : ''}>${F.esc(m.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Référence (Virement / Chèque / Reçu)</label>
+              <input type="text" class="input mono" name="reference" value="${F.esc(pay.reference || '')}" />
+            </div>
+            <div class="form-group span-2">
+              <label class="form-label">Imputation sur facture fournisseur</label>
+              <select class="select" name="targetInvoiceId">
+                <option value="AUTO_FIFO" ${currentTargetInv === 'AUTO_FIFO' ? 'selected' : ''}>Imputation automatique FIFO (échéances les plus proches d'abord)</option>
+                ${supInvoices.map(i => `<option value="${F.esc(i.id)}" ${currentTargetInv === i.id ? 'selected' : ''}>${F.esc(i.number)} — Total ${fmt(i.totalTTC)} (Reste actuel : ${fmt(i.balanceDue)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group span-2">
+              <label class="form-label">Notes / Motif de modification</label>
+              <textarea class="textarea" name="notes">${F.esc(pay.notes || '')}</textarea>
+            </div>
+          </div>
+        </form>
+      `,
+      footer: `
+        <button type="button" class="btn btn-secondary" id="esp-cancel">Annuler</button>
+        <button type="submit" form="edit-spay-form" class="btn btn-primary">Enregistrer la modification</button>
+      `,
+      onMount(modalEl) {
+        modalEl.querySelector('#esp-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
+        modalEl.querySelector('#edit-spay-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const nextAmt = Number(fd.get('amount') || 0);
+          const methodObj = methods.find(m => m.id === fd.get('method'));
+          global.Gestock.App.confirmAction({
+            title: 'Confirmer la modification du règlement fournisseur',
+            message: `Voulez-vous modifier le règlement ${pay.receiptNumber} (${pay.supplierName}) ? Les soldes des factures du compte 401 seront recalculés automatiquement.`,
+            details: [
+              { label: 'Ancien montant', value: fmt(pay.amount) },
+              { label: 'Nouveau montant', value: fmt(nextAmt) },
+              { label: 'Nouveau mode', value: methodObj ? methodObj.label : fd.get('method') },
+              { label: 'Date', value: F.formatDate(fd.get('date')) }
+            ],
+            confirmLabel: 'Confirmer la modification',
+            onConfirm: () => {
+              try {
+                Store.updateSupplierPayment(pay.id, {
+                  date: fd.get('date'),
+                  amount: nextAmt,
+                  method: fd.get('method'),
+                  reference: fd.get('reference'),
+                  targetInvoiceId: fd.get('targetInvoiceId'),
+                  notes: fd.get('notes')
+                });
+                global.Gestock.App.closeModal();
+                global.Gestock.App.toast(`Règlement fournisseur ${pay.receiptNumber} modifié et soldes recalculés.`, 'success');
+                global.Gestock.App.renderCurrentView();
+              } catch (err) {
+                global.Gestock.App.toast(err.message, 'error');
+              }
+            }
+          });
+        });
+      }
+    });
+  }
+
   global.Gestock = global.Gestock || {};
   global.Gestock.Modules = global.Gestock.Modules || {};
-  global.Gestock.Modules.Suppliers = { render, openSupplierInvoiceModal, openSupplierPaymentModal, openReminderModal };
+  global.Gestock.Modules.Suppliers = { render, openSupplierInvoiceModal, openSupplierPaymentModal, openEditSupplierPaymentModal, openReminderModal };
 })(window);

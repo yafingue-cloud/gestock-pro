@@ -75,6 +75,11 @@
       n.nextTransferNumber = (n.nextTransferNumber || 1) + 1;
       return code;
     }
+    if (key === 'proforma') {
+      const code = formatDocNumber(n.proformaPrefix || 'PRF-2026-', n.nextProformaNumber || 1, pad);
+      n.nextProformaNumber = (n.nextProformaNumber || 1) + 1;
+      return code;
+    }
     return uid(key);
   }
 
@@ -99,6 +104,11 @@
         { key: 'sales:view', label: 'Visibilité du menu Liste des Ventes', type: 'view' },
         { key: 'sales:edit', label: 'Modifier une vente existante', type: 'edit' },
         { key: 'sales:delete', label: 'Supprimer une vente (double confirmation)', type: 'delete' },
+        { key: 'proformas:view', label: 'Visibilité du menu Factures Proforma', type: 'view' },
+        { key: 'proformas:create', label: 'Créer une facture proforma (comptant ou crédit)', type: 'create' },
+        { key: 'proformas:edit', label: 'Modifier une facture proforma en cours', type: 'edit' },
+        { key: 'proformas:convert', label: 'Transformer une proforma en vente définitive', type: 'create' },
+        { key: 'proformas:delete', label: 'Supprimer une proforma (double confirmation)', type: 'delete' },
         { key: 'cash_deposits:view', label: 'Visibilité du menu Versements & Écarts de Caisse', type: 'view' },
         { key: 'cash_deposits:create', label: 'Enregistrer un versement d\'opérateur de caisse', type: 'create' },
         { key: 'cash_deposits:delete', label: 'Supprimer un versement de caisse', type: 'delete' }
@@ -198,6 +208,7 @@
       description: 'Caisse POS, ventes comptant/crédit, consultation ventes/produits, encaissement règlements et relevés WhatsApp.',
       permissions: [
         'dashboard:view', 'pos:view', 'pos:create', 'sales:view',
+        'proformas:view', 'proformas:create', 'proformas:edit', 'proformas:convert',
         'cash_deposits:view',
         'products:view', 'customers:view', 'customers:create', 'customers:payment', 'customers:whatsapp'
       ]
@@ -302,6 +313,7 @@
     if (!Array.isArray(target.supplierPayments)) target.supplierPayments = demo.supplierPayments;
     if (!Array.isArray(target.supplierReminders)) target.supplierReminders = demo.supplierReminders;
     if (!Array.isArray(target.stockTransfers)) target.stockTransfers = demo.stockTransfers;
+    if (!Array.isArray(target.proformas)) target.proformas = demo.proformas || [];
     target.settings.referentials = Object.assign({}, def.referentials, target.settings.referentials || {});
     if (!Array.isArray(target.settings.referentials.locations)) target.settings.referentials.locations = def.referentials.locations;
     if (!Array.isArray(target.settings.referentials.families)) target.settings.referentials.families = def.referentials.families;
@@ -343,6 +355,21 @@
         });
       }
       target.version = 5;
+    }
+    if ((target.version || 1) < 6) {
+      if (target.settings.rolePermissions) {
+        ['admin', 'manager', 'cashier'].forEach(rk => {
+          if (Array.isArray(target.settings.rolePermissions[rk])) {
+            const toAdd = rk === 'cashier'
+              ? ['proformas:view', 'proformas:create', 'proformas:edit', 'proformas:convert']
+              : ['proformas:view', 'proformas:create', 'proformas:edit', 'proformas:convert', 'proformas:delete'];
+            toAdd.forEach(p => {
+              if (!target.settings.rolePermissions[rk].includes(p)) target.settings.rolePermissions[rk].push(p);
+            });
+          }
+        });
+      }
+      target.version = 6;
     }
     // Conserver la session opérateur propre à ce poste en mode multi-postes
     const localUid = getLocalUserId();
@@ -2034,6 +2061,270 @@
     return payment;
   }
 
+  function updatePayment(paymentId, { amount, method, reference, date, notes, targetInvoiceId }) {
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+
+    const payment = (state.payments || []).find(p => p.id === paymentId);
+    if (!payment) throw new Error('Règlement client introuvable.');
+
+    const newAmount = V.roundMoney(Number(amount || 0), dec);
+    if (newAmount <= 0) throw new Error('Le montant du règlement doit être supérieur à 0.');
+
+    const oldAmount = payment.amount;
+    const oldMethod = payment.methodLabel;
+
+    // 1. Annuler proprement les anciennes imputations sur les factures clients
+    (payment.allocations || []).forEach((alloc) => {
+      const inv = state.invoices.find(i => i.id === alloc.invoiceId);
+      if (inv) {
+        inv.amountPaid = Math.max(0, V.roundMoney(inv.amountPaid - Number(alloc.amount || 0), dec));
+        inv.balanceDue = Math.max(0, V.roundMoney(inv.totalTTC - inv.amountPaid, dec));
+        inv.status = inv.balanceDue <= 0 ? 'paid' : (inv.amountPaid > 0 ? 'partial' : 'unpaid');
+      }
+    });
+
+    // 2. Réimputer le nouveau montant (facture ciblée puis FIFO si reliquat, ou FIFO complet)
+    const appliedAllocations = [];
+    let remaining = newAmount;
+
+    if (targetInvoiceId && targetInvoiceId !== 'AUTO_FIFO') {
+      const targetInv = state.invoices.find(i => i.id === targetInvoiceId && i.customerId === payment.customerId);
+      if (targetInv && targetInv.balanceDue > 0) {
+        const take = V.roundMoney(Math.min(remaining, targetInv.balanceDue), dec);
+        if (take > 0) {
+          targetInv.amountPaid = V.roundMoney(targetInv.amountPaid + take, dec);
+          targetInv.balanceDue = Math.max(0, V.roundMoney(targetInv.totalTTC - targetInv.amountPaid, dec));
+          targetInv.status = targetInv.balanceDue <= 0 ? 'paid' : 'partial';
+          appliedAllocations.push({ invoiceId: targetInv.id, invoiceNumber: targetInv.number, amount: take });
+          remaining = V.roundMoney(remaining - take, dec);
+        }
+      }
+    }
+
+    if (remaining > 0) {
+      const openInvoices = state.invoices
+        .filter(i => i.customerId === payment.customerId && i.balanceDue > 0)
+        .sort((a, b) => (a.date + a.number).localeCompare(b.date + b.number));
+
+      for (const inv of openInvoices) {
+        if (remaining <= 0) break;
+        const take = V.roundMoney(Math.min(remaining, inv.balanceDue), dec);
+        if (take > 0) {
+          inv.amountPaid = V.roundMoney(inv.amountPaid + take, dec);
+          inv.balanceDue = Math.max(0, V.roundMoney(inv.totalTTC - inv.amountPaid, dec));
+          inv.status = inv.balanceDue <= 0 ? 'paid' : 'partial';
+          const existingAlloc = appliedAllocations.find(a => a.invoiceId === inv.id);
+          if (existingAlloc) existingAlloc.amount = V.roundMoney(existingAlloc.amount + take, dec);
+          else appliedAllocations.push({ invoiceId: inv.id, invoiceNumber: inv.number, amount: take });
+          remaining = V.roundMoney(remaining - take, dec);
+        }
+      }
+    }
+
+    const pmObj = state.settings.pos.paymentMethods.find(m => m.id === method) || state.settings.pos.paymentMethods[0];
+    payment.date = date || payment.date;
+    payment.amount = newAmount;
+    payment.method = pmObj ? pmObj.id : payment.method;
+    payment.methodLabel = pmObj ? pmObj.label : payment.methodLabel;
+    payment.reference = (reference != null ? String(reference) : payment.reference || '').trim();
+    payment.notes = (notes != null ? String(notes) : payment.notes || '').trim();
+    payment.allocations = appliedAllocations;
+    payment.updatedAt = new Date().toISOString();
+    payment.updatedBy = getCurrentUser().name;
+
+    logAudit(
+      'PAYMENT_UPDATED',
+      `Modification règlement client ${payment.receiptNumber} (${payment.customerName}) : ${F.formatMoney(oldAmount, state.settings)} (${oldMethod}) → ${F.formatMoney(newAmount, state.settings)} (${payment.methodLabel})`
+    );
+    global.Gestock.EventBus.emit('payment:updated', { payment });
+    notify('payment:updated');
+    return payment;
+  }
+
+  /* ===================== FACTURES PROFORMA / DEVIS ===================== */
+
+  function saveProforma({ id, date, validUntil, saleType, customerId, walkInName, walkInPhone, items, notes }) {
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('Ajoutez au moins un produit à la proforma.');
+    }
+
+    const type = saleType === 'credit' ? 'credit' : 'cash';
+    let customer = null;
+    if (type === 'credit') {
+      customer = state.customers.find(c => c.id === customerId && !c.isWalkIn);
+      if (!customer) throw new Error('Veuillez sélectionner un client à crédit enregistré.');
+    } else {
+      customer = state.customers.find(c => c.id === customerId) || state.customers.find(c => c.isWalkIn) || state.customers[0];
+    }
+
+    let totalHT = 0;
+    let totalVAT = 0;
+    let totalTTC = 0;
+    const builtItems = [];
+
+    for (const raw of items) {
+      const p = state.products.find(x => x.id === raw.productId);
+      if (!p) throw new Error('Produit introuvable dans la proforma.');
+      const qty = Math.max(0.01, Number(raw.qty || 0));
+      const disc = Math.min(state.settings.pos.maxDiscountPercent || 25, Math.max(0, Number(raw.discountPct || 0)));
+      const unitHT = raw.unitPriceHT != null && Number(raw.unitPriceHT) >= 0 ? Number(raw.unitPriceHT) : p.salePriceHT;
+      const vatRate = p.vatRate;
+      const calc = V.computeLineAmounts(unitHT, qty, disc, vatRate, dec);
+
+      totalHT += calc.netHT;
+      totalVAT += calc.vatAmount;
+      totalTTC += calc.totalTTC;
+
+      builtItems.push({
+        productId: p.id,
+        sku: p.sku,
+        productName: p.name,
+        unit: p.unit,
+        qty,
+        unitPriceHT: unitHT,
+        unitPriceTTC: V.ttcFromHt(unitHT, vatRate, dec),
+        discountPct: disc,
+        vatRate,
+        netHT: calc.netHT,
+        vatAmount: calc.vatAmount,
+        totalTTC: calc.totalTTC
+      });
+    }
+
+    totalHT = V.roundMoney(totalHT, dec);
+    totalVAT = V.roundMoney(totalVAT, dec);
+    totalTTC = V.roundMoney(totalTTC, dec);
+
+    const custDisplayName = (type === 'cash' && walkInName && walkInName.trim())
+      ? walkInName.trim()
+      : (customer ? customer.name : 'Client Comptoir');
+    const custPhone = (type === 'cash' && walkInPhone && walkInPhone.trim())
+      ? walkInPhone.trim()
+      : (customer ? (customer.phone || '') : '');
+
+    state.proformas = state.proformas || [];
+    const existing = id ? state.proformas.find(x => x.id === id) : null;
+    if (existing) {
+      if (existing.status === 'converted') {
+        throw new Error('Cette proforma a déjà été transformée en vente et ne peut plus être modifiée.');
+      }
+      Object.assign(existing, {
+        date: date || existing.date,
+        validUntil: validUntil || existing.validUntil,
+        saleType: type,
+        customerId: customer ? customer.id : 'cust_walkin',
+        customerName: custDisplayName,
+        customerPhone: custPhone,
+        items: builtItems,
+        totalHT,
+        totalVAT,
+        totalTTC,
+        notes: (notes || '').trim(),
+        updatedAt: new Date().toISOString(),
+        updatedBy: getCurrentUser().name
+      });
+      logAudit('PROFORMA_UPDATED', `Modification proforma ${existing.number} (${custDisplayName}) — ${F.formatMoney(totalTTC, state.settings)}`);
+      notify('proforma:updated');
+      return existing;
+    }
+
+    const docDate = date || F.todayISO();
+    const proforma = {
+      id: uid('prf'),
+      number: nextNumber('proforma'),
+      date: docDate,
+      validUntil: validUntil || F.addDaysISO(docDate, 15),
+      timestamp: new Date().toISOString(),
+      saleType: type,
+      customerId: customer ? customer.id : 'cust_walkin',
+      customerName: custDisplayName,
+      customerPhone: custPhone,
+      status: 'open',
+      items: builtItems,
+      totalHT,
+      totalVAT,
+      totalTTC,
+      notes: (notes || '').trim(),
+      user: getCurrentUser().name,
+      userId: getCurrentUser().id,
+      convertedInvoiceId: null,
+      convertedInvoiceNumber: null,
+      convertedAt: null,
+      convertedBy: null
+    };
+
+    state.proformas.unshift(proforma);
+    logAudit('PROFORMA_CREATED', `Création proforma ${proforma.number} (${type === 'credit' ? 'Crédit' : 'Comptant'} · ${custDisplayName}) : ${F.formatMoney(totalTTC, state.settings)}`);
+    global.Gestock.EventBus.emit('proforma:created', { proforma });
+    notify('proforma:created');
+    return proforma;
+  }
+
+  function deleteProforma(proformaId) {
+    state.proformas = state.proformas || [];
+    const idx = state.proformas.findIndex(p => p.id === proformaId);
+    if (idx === -1) throw new Error('Proforma introuvable.');
+    const removed = state.proformas[idx];
+    if (removed.status === 'converted') {
+      throw new Error(`Impossible de supprimer la proforma ${removed.number} : elle est déjà liée à la vente ${removed.convertedInvoiceNumber}.`);
+    }
+    state.proformas.splice(idx, 1);
+    logAudit('PROFORMA_DELETED', `Suppression proforma ${removed.number} (${removed.customerName})`);
+    notify('proforma:deleted');
+    return removed;
+  }
+
+  function convertProformaToSale(proformaId, { saleType, customerId, paymentSplits, notes } = {}) {
+    state.proformas = state.proformas || [];
+    const prf = state.proformas.find(p => p.id === proformaId);
+    if (!prf) throw new Error('Proforma introuvable.');
+    if (prf.status === 'converted') {
+      throw new Error(`Cette proforma a déjà été transformée en vente (${prf.convertedInvoiceNumber}).`);
+    }
+
+    const finalType = saleType || prf.saleType || 'cash';
+    const finalCustomerId = customerId || prf.customerId || 'cust_walkin';
+    if (finalType === 'credit' && (!finalCustomerId || finalCustomerId === 'cust_walkin')) {
+      throw new Error('Veuillez sélectionner un client à crédit avant de transformer cette proforma en vente à crédit.');
+    }
+
+    const combinedNotes = [
+      `Issue de la Proforma ${prf.number}`,
+      (notes || prf.notes || '').trim()
+    ].filter(Boolean).join(' — ');
+
+    const { invoice } = createSale({
+      customerId: finalCustomerId,
+      saleType: finalType,
+      items: prf.items.map(l => ({ productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0 })),
+      paymentSplits: Array.isArray(paymentSplits) ? paymentSplits : [],
+      docType: finalType === 'credit' ? 'invoice' : 'ticket',
+      notes: combinedNotes
+    });
+
+    // Conserver le nom libre sur la facture si vente comptant avec client comptoir
+    if (finalType === 'cash' && finalCustomerId === 'cust_walkin' && prf.customerName && prf.customerName !== 'Client Comptoir') {
+      invoice.customerName = prf.customerName;
+    }
+
+    prf.status = 'converted';
+    prf.convertedInvoiceId = invoice.id;
+    prf.convertedInvoiceNumber = invoice.number;
+    prf.convertedAt = new Date().toISOString();
+    prf.convertedBy = getCurrentUser().name;
+
+    logAudit('PROFORMA_CONVERTED', `Transformation proforma ${prf.number} en vente ${invoice.number} (${finalType === 'credit' ? 'Crédit' : 'Comptant'} · ${invoice.customerName})`);
+    global.Gestock.EventBus.emit('proforma:converted', { proforma: prf, invoice });
+    notify('proforma:converted');
+    return { proforma: prf, invoice };
+  }
+
   /* ===================== ACHATS & COMMANDES FOURNISSEURS ===================== */
 
   function saveSupplier(data) {
@@ -2455,6 +2746,89 @@
     return payment;
   }
 
+  function updateSupplierPayment(paymentId, { amount, method, reference, date, notes, targetInvoiceId }) {
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+
+    const payment = (state.supplierPayments || []).find(p => p.id === paymentId);
+    if (!payment) throw new Error('Règlement fournisseur introuvable.');
+
+    const newAmount = V.roundMoney(Number(amount || 0), dec);
+    if (newAmount <= 0) throw new Error('Le montant du règlement doit être supérieur à 0.');
+
+    const oldAmount = payment.amount;
+    const oldMethod = payment.methodLabel;
+    state.supplierInvoices = state.supplierInvoices || [];
+
+    // 1. Annuler les anciennes imputations sur les factures fournisseurs
+    (payment.allocations || []).forEach((alloc) => {
+      const inv = state.supplierInvoices.find(i => i.id === alloc.invoiceId);
+      if (inv) {
+        inv.amountPaid = Math.max(0, V.roundMoney(inv.amountPaid - Number(alloc.amount || 0), dec));
+        inv.balanceDue = Math.max(0, V.roundMoney(inv.totalTTC - inv.amountPaid, dec));
+        inv.status = inv.balanceDue <= 0 ? 'paid' : (inv.amountPaid > 0 ? 'partial' : 'unpaid');
+      }
+    });
+
+    // 2. Réimputer le nouveau montant
+    const appliedAllocations = [];
+    let rem = newAmount;
+
+    if (targetInvoiceId && targetInvoiceId !== 'AUTO_FIFO') {
+      const targetInv = state.supplierInvoices.find(i => i.id === targetInvoiceId && i.supplierId === payment.supplierId);
+      if (targetInv && targetInv.balanceDue > 0) {
+        const take = V.roundMoney(Math.min(rem, targetInv.balanceDue), dec);
+        if (take > 0) {
+          targetInv.amountPaid = V.roundMoney(targetInv.amountPaid + take, dec);
+          targetInv.balanceDue = Math.max(0, V.roundMoney(targetInv.totalTTC - targetInv.amountPaid, dec));
+          targetInv.status = targetInv.balanceDue <= 0 ? 'paid' : 'partial';
+          appliedAllocations.push({ invoiceId: targetInv.id, invoiceNumber: targetInv.number, amount: take });
+          rem = V.roundMoney(rem - take, dec);
+        }
+      }
+    }
+
+    if (rem > 0) {
+      const open = state.supplierInvoices
+        .filter(i => i.supplierId === payment.supplierId && i.balanceDue > 0)
+        .sort((a, b) => (a.dueDate + a.number).localeCompare(b.dueDate + b.number));
+
+      for (const inv of open) {
+        if (rem <= 0) break;
+        const take = V.roundMoney(Math.min(rem, inv.balanceDue), dec);
+        if (take > 0) {
+          inv.amountPaid = V.roundMoney(inv.amountPaid + take, dec);
+          inv.balanceDue = Math.max(0, V.roundMoney(inv.totalTTC - inv.amountPaid, dec));
+          inv.status = inv.balanceDue <= 0 ? 'paid' : 'partial';
+          const ex = appliedAllocations.find(a => a.invoiceId === inv.id);
+          if (ex) ex.amount = V.roundMoney(ex.amount + take, dec);
+          else appliedAllocations.push({ invoiceId: inv.id, invoiceNumber: inv.number, amount: take });
+          rem = V.roundMoney(rem - take, dec);
+        }
+      }
+    }
+
+    const pmObj = state.settings.pos.paymentMethods.find(m => m.id === method) || state.settings.pos.paymentMethods[0];
+    payment.date = date || payment.date;
+    payment.amount = newAmount;
+    payment.method = pmObj ? pmObj.id : payment.method;
+    payment.methodLabel = pmObj ? pmObj.label : payment.methodLabel;
+    payment.reference = (reference != null ? String(reference) : payment.reference || '').trim();
+    payment.notes = (notes != null ? String(notes) : payment.notes || '').trim();
+    payment.allocations = appliedAllocations;
+    payment.updatedAt = new Date().toISOString();
+    payment.updatedBy = getCurrentUser().name;
+
+    logAudit(
+      'SUPPLIER_PAYMENT_UPDATED',
+      `Modification règlement fournisseur ${payment.receiptNumber} (${payment.supplierName}) : ${F.formatMoney(oldAmount, state.settings)} (${oldMethod}) → ${F.formatMoney(newAmount, state.settings)} (${payment.methodLabel})`
+    );
+    global.Gestock.EventBus.emit('supplier_payment:updated', { payment });
+    notify('supplier_payment:updated');
+    return payment;
+  }
+
   function getSupplierSummary(supplierId) {
     const F = global.Gestock.Format;
     const today = F.todayISO();
@@ -2786,6 +3160,10 @@
     updateSale,
     deleteSale,
     recordPayment,
+    updatePayment,
+    saveProforma,
+    deleteProforma,
+    convertProformaToSale,
     createStockCorrection,
     deleteStockCorrection,
     getProductStockHistory,
@@ -2799,6 +3177,7 @@
     createSupplierInvoice,
     deleteSupplierInvoice,
     recordSupplierPayment,
+    updateSupplierPayment,
     getSupplierSummary,
     getSupplierLedger,
     recordSupplierReminder,

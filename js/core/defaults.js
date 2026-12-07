@@ -84,6 +84,8 @@
         nextSupplierPayNumber: 3,
         transferPrefix: 'TRF-2026-',
         nextTransferNumber: 2,
+        proformaPrefix: 'PRF-2026-',
+        nextProformaNumber: 2,
         padding: 4
       },
       pos: {
@@ -195,6 +197,7 @@
       supplierReminders: [],
       cashDeposits: [],
       invoices: [],
+      proformas: [],
       payments: [],
       creditNotes: [],
       stockCorrections: [],
@@ -1028,8 +1031,36 @@
       }
     ];
 
+    const proformas = [
+      {
+        id: 'prf_1',
+        number: 'PRF-2026-0001',
+        date: daysAgo(1),
+        validUntil: daysFromNow(14),
+        timestamp: new Date(Date.now() - 86400000).toISOString(),
+        saleType: 'credit',
+        customerId: 'cust_1',
+        customerName: 'Supermarché Le Soleil SARL',
+        customerPhone: '+221 77 412 88 00',
+        status: 'open', // 'open' | 'converted'
+        items: [
+          { productId: 'prod_1', sku: 'AGR-RIZ-25K', productName: 'Riz Parfumé Brisé 25 kg', unit: 'SAC', qty: 10, unitPriceHT: 14831, unitPriceTTC: 17500, discountPct: 0, vatRate: 18, netHT: 148310, vatAmount: 26696, totalTTC: 175006 },
+          { productId: 'prod_2', sku: 'AGR-HUI-20L', productName: 'Huile Végétale Raffinée Bidon 20L', unit: 'PCE', qty: 4, unitPriceHT: 16525, unitPriceTTC: 19500, discountPct: 0, vatRate: 18, netHT: 66100, vatAmount: 11898, totalTTC: 77998 }
+        ],
+        totalHT: 214410,
+        totalVAT: 38594,
+        totalTTC: 253004,
+        notes: 'Offre valable 15 jours — Livraison magasin incluse.',
+        user: 'Aminata Ndiaye',
+        convertedInvoiceId: null,
+        convertedInvoiceNumber: null,
+        convertedAt: null,
+        convertedBy: null
+      }
+    ];
+
     return {
-      version: 5,
+      version: 6,
       settings,
       products,
       customers,
@@ -1040,6 +1071,7 @@
       supplierReminders,
       cashDeposits,
       invoices,
+      proformas,
       payments,
       creditNotes,
       stockCorrections,
