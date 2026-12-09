@@ -1,5 +1,5 @@
 /* GeStock Pro — Service Worker PWA (Network-First, sans jamais cacher les API ni Supabase) */
-const CACHE_NAME = 'gestock-pro-shell-v2';
+const CACHE_NAME = 'gestock-pro-shell-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

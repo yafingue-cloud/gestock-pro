@@ -199,12 +199,7 @@
     `;
 
     container.querySelectorAll('[data-cview]').forEach(b => b.addEventListener('click', () => { catalogView = b.dataset.cview; render(container); }));
-    container.querySelector('#prod-search').addEventListener('input', (e) => {
-      searchQuery = e.target.value;
-      render(container);
-      const inp = container.querySelector('#prod-search');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-    });
+    global.Gestock.App.bindLiveTableSearch(container.querySelector('#prod-search'), container, (v) => { searchQuery = v; });
     container.querySelector('#prod-cat-filter').addEventListener('change', (e) => { categoryFilter = e.target.value; render(container); });
     container.querySelector('#prod-loc-filter').addEventListener('change', (e) => { locationFilter = e.target.value; render(container); });
     const stF = container.querySelector('#prod-status-filter');

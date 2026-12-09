@@ -156,7 +156,7 @@
     `;
 
     const sInp = container.querySelector('#prf-search');
-    if (sInp) sInp.addEventListener('input', (e) => { searchQuery = e.target.value; render(container); });
+    global.Gestock.App.bindLiveTableSearch(sInp, container, (v) => { searchQuery = v; });
 
     container.querySelectorAll('[data-prf-filt]').forEach(btn => {
       btn.addEventListener('click', () => { filterStatus = btn.dataset.prfFilt; render(container); });

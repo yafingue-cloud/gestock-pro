@@ -286,9 +286,9 @@
     container.querySelectorAll('[data-ifilt]').forEach(b => b.addEventListener('click', () => { invoiceFilter = b.dataset.ifilt; render(container); }));
 
     const cs = container.querySelector('#cust-search');
-    if (cs) cs.addEventListener('input', (e) => { searchQuery = e.target.value; render(container); const el = container.querySelector('#cust-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+    global.Gestock.App.bindLiveTableSearch(cs, container, (v) => { searchQuery = v; });
     const is = container.querySelector('#inv-search');
-    if (is) is.addEventListener('input', (e) => { searchQuery = e.target.value; render(container); const el = container.querySelector('#inv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+    global.Gestock.App.bindLiveTableSearch(is, container, (v) => { searchQuery = v; });
 
     const newCustBtn = container.querySelector('#btn-new-customer');
     if (newCustBtn) newCustBtn.addEventListener('click', () => openCustomerForm(null));

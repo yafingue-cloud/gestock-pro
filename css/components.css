@@ -490,6 +490,30 @@
   opacity: 0.6;
 }
 
+.pos-card.in-cart {
+  border-color: var(--primary);
+  background: #f8fbff;
+  box-shadow: 0 0 0 1px var(--primary-border);
+}
+
+.pos-card-qty-badge {
+  position: absolute;
+  top: -7px;
+  left: 8px;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
+  z-index: 2;
+}
+
 .pos-card-cat {
   font-size: 11px;
   font-weight: 600;
@@ -679,13 +703,11 @@
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.52);
-  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 100;
   padding: 20px;
-  animation: fadeIn 120ms ease;
 }
 
 .modal {
@@ -698,7 +720,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: scaleIn 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .modal.modal-lg { max-width: 920px; }
@@ -1044,8 +1065,8 @@
     font-size: 13.5px;
   }
   .cart-items {
-    max-height: 34vh;
-    padding: 8px 10px;
+    max-height: none;
+    padding: 10px 12px;
   }
   .qty-stepper button {
     width: 34px;
@@ -1118,7 +1139,6 @@
     max-width: 100%;
     max-height: 92dvh;
     border-radius: 18px 18px 0 0;
-    animation: slideUp 180ms cubic-bezier(0.2, 0, 0, 1);
   }
   .modal-header {
     padding: 14px 16px;

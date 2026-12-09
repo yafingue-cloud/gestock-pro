@@ -203,17 +203,21 @@
     const s = state.settings;
     const F = global.Gestock.Format;
 
-    // Identité sidebar + Logo de la structure
+    // Identité sidebar + Logo de la structure (ne pas recréer l'<img> si inchangé -> zéro clignotement)
     const title = s.company.tradeName || s.company.name || 'GeStock Pro';
     const initials = title.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
     const brandMarkEl = document.getElementById('brand-mark');
     const logoUrl = global.Gestock.Print && global.Gestock.Print.getCompanyLogoUrl(s);
     if (brandMarkEl) {
       if (logoUrl) {
-        brandMarkEl.innerHTML = `<img src="${logoUrl}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />`;
-        brandMarkEl.style.padding = '0';
-        brandMarkEl.style.background = '#fff';
-      } else {
+        if (brandMarkEl.dataset.logoSrc !== logoUrl) {
+          brandMarkEl.dataset.logoSrc = logoUrl;
+          brandMarkEl.innerHTML = `<img src="${logoUrl}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />`;
+          brandMarkEl.style.padding = '0';
+          brandMarkEl.style.background = '#fff';
+        }
+      } else if (brandMarkEl.dataset.logoSrc !== 'initials:' + initials) {
+        brandMarkEl.dataset.logoSrc = 'initials:' + initials;
         brandMarkEl.textContent = initials || 'GS';
       }
     }
@@ -332,6 +336,42 @@
   function openModal({ title, body, footer = '', size = '', onMount }) {
     const root = document.getElementById('modal-root');
     const F = global.Gestock.Format;
+    const existingBackdrop = root.querySelector('#active-modal-backdrop');
+
+    // Si une modale est déjà ouverte, mettre à jour son contenu EN PLACE sans recréer le fond ni rejouer l'animation (zéro clignotement !)
+    if (existingBackdrop) {
+      const modalBox = existingBackdrop.querySelector('.modal');
+      const prevBody = existingBackdrop.querySelector('.modal-body');
+      const prevScroll = prevBody ? prevBody.scrollTop : 0;
+
+      if (modalBox) {
+        modalBox.className = `modal ${size}`.trim();
+        modalBox.style.animation = 'none';
+      }
+      const titleEl = existingBackdrop.querySelector('.modal-title');
+      if (titleEl) titleEl.textContent = title;
+      if (prevBody) {
+        prevBody.innerHTML = body;
+        prevBody.scrollTop = prevScroll;
+      }
+      let footerEl = existingBackdrop.querySelector('.modal-footer');
+      if (footer) {
+        if (!footerEl && modalBox) {
+          footerEl = document.createElement('div');
+          footerEl.className = 'modal-footer';
+          modalBox.appendChild(footerEl);
+        }
+        if (footerEl) footerEl.innerHTML = footer;
+      } else if (footerEl) {
+        footerEl.remove();
+      }
+
+      if (typeof onMount === 'function') {
+        onMount(existingBackdrop);
+      }
+      return;
+    }
+
     root.innerHTML = `
       <div class="modal-backdrop" id="active-modal-backdrop">
         <div class="modal ${size}" role="dialog" aria-modal="true">
@@ -649,21 +689,90 @@
     let errMsg = '';
     let showHint = false;
 
+    // Construire la fenêtre PIN UNE SEULE FOIS (zéro reconstruction DOM -> zéro clignotement !)
+    root.innerHTML = `
+      <div class="modal-backdrop" style="z-index:250;background:linear-gradient(145deg,#0f172a 0%,#1e3a8a 100%);padding:16px;align-items:center;animation:none;backdrop-filter:none;">
+        <div class="modal modal-sm" style="max-width:400px;border-radius:18px;max-height:94dvh;animation:none;" role="dialog" aria-modal="true">
+          <div class="modal-body stack-md" style="padding:22px 20px;">
+            <div class="text-center stack-sm" style="align-items:center;">
+              ${logoUrl ? `<img src="${logoUrl}" alt="Logo" style="width:62px;height:62px;object-fit:contain;border-radius:14px;background:#fff;border:1px solid var(--border);padding:4px;box-shadow:var(--shadow-sm);" />` : ''}
+              <div>
+                <div style="font-size:18px;font-weight:800;color:var(--text-main);">${F.esc(s.company.tradeName || s.company.name || 'GeStock Pro')}</div>
+                <div class="text-muted" style="font-size:12px;">Saisissez votre code d'accès (PIN) pour ouvrir le logiciel</div>
+              </div>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+              <label class="form-label" style="font-size:12px;">Utilisateur / Poste</label>
+              <select class="select" id="pin-user-sel">
+                ${activeUsers.map(u => {
+                  const rDef = Store.ROLE_DEFINITIONS[u.role] || { label: u.role };
+                  return `<option value="${F.esc(u.id)}" ${selectedUserId === u.id ? 'selected' : ''}>${F.esc(u.name)} — ${F.esc(rDef.label)}</option>`;
+                }).join('')}
+              </select>
+            </div>
+
+            <form id="pin-login-form" class="stack-sm">
+              <div id="pin-dots" style="display:flex;justify-content:center;gap:10px;padding:8px 0;"></div>
+              <input type="password" inputmode="numeric" pattern="[0-9]*" id="pin-code-input" class="input mono text-center" placeholder="Code PIN" value="" autocomplete="off" style="font-size:20px;letter-spacing:0.35em;font-weight:700;" />
+              <div id="pin-err-msg" class="text-danger text-center" style="font-size:12px;font-weight:600;min-height:18px;"></div>
+
+              <!-- Pavé numérique tactile -->
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:2px;">
+                ${['1','2','3','4','5','6','7','8','9'].map(d => `<button type="button" class="btn btn-secondary" data-pin-digit="${d}" style="min-height:46px;font-size:18px;font-weight:700;">${d}</button>`).join('')}
+                <button type="button" class="btn btn-ghost" id="pin-clear" style="min-height:46px;font-size:13px;">Effacer</button>
+                <button type="button" class="btn btn-secondary" data-pin-digit="0" style="min-height:46px;font-size:18px;font-weight:700;">0</button>
+                <button type="button" class="btn btn-ghost" id="pin-back" style="min-height:46px;font-size:18px;">⌫</button>
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;">Accéder au logiciel</button>
+            </form>
+
+            <div class="text-center">
+              <button type="button" class="btn btn-ghost btn-sm" id="pin-toggle-hint" style="font-size:11.5px;color:var(--text-muted);">Besoin des codes par défaut ?</button>
+              <div id="pin-hint-box" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:11.5px;color:var(--text-secondary);">
+                Admin : <strong class="mono">1234</strong> · Gérant : <strong class="mono">2222</strong> · Caissier : <strong class="mono">1111</strong> · Magasinier : <strong class="mono">3333</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const dotsEl = root.querySelector('#pin-dots');
+    const inpEl = root.querySelector('#pin-code-input');
+    const errEl = root.querySelector('#pin-err-msg');
+    const hintBtn = root.querySelector('#pin-toggle-hint');
+    const hintBox = root.querySelector('#pin-hint-box');
+
+    function updatePinUI(syncInput = true) {
+      if (dotsEl) {
+        const count = Math.max(4, pinValue.length);
+        let html = '';
+        for (let i = 0; i < count; i++) {
+          html += `<span style="width:13px;height:13px;border-radius:50%;display:inline-block;background:${i < pinValue.length ? 'var(--primary)' : '#cbd5e1'};"></span>`;
+        }
+        dotsEl.innerHTML = html;
+      }
+      if (syncInput && inpEl && inpEl.value !== pinValue) {
+        inpEl.value = pinValue;
+      }
+      if (errEl) errEl.textContent = errMsg;
+    }
+
     function tryUnlock() {
       const entered = String(pinValue || '').trim();
       if (!entered) {
         errMsg = 'Veuillez saisir votre code PIN.';
-        drawLock();
+        updatePinUI(false);
         return;
       }
 
-      // 1. Essayer l'utilisateur sélectionné
       const selected = activeUsers.find(u => u.id === selectedUserId);
       let matched = null;
       if (selected && String(selected.pin || '') === entered) {
         matched = selected;
       } else {
-        // 2. Sinon vérifier si ce PIN correspond de façon unique à un autre utilisateur actif
         const byPin = activeUsers.filter(u => u.pin && String(u.pin) === entered);
         if (byPin.length === 1) matched = byPin[0];
       }
@@ -671,7 +780,7 @@
       if (!matched) {
         pinValue = '';
         errMsg = 'Code PIN incorrect. Veuillez réessayer.';
-        drawLock();
+        updatePinUI(true);
         return;
       }
 
@@ -686,102 +795,48 @@
       } catch (e) {
         pinValue = '';
         errMsg = e.message || 'Code PIN incorrect.';
-        drawLock();
+        updatePinUI(true);
       }
     }
 
-    function drawLock() {
-      const dots = Array.from({ length: Math.max(4, pinValue.length) }, (_, i) =>
-        `<span style="width:13px;height:13px;border-radius:50%;display:inline-block;background:${i < pinValue.length ? 'var(--primary)' : '#cbd5e1'};transition:background 120ms;"></span>`
-      ).join('');
+    updatePinUI(true);
+    if (inpEl && global.innerWidth > 860) inpEl.focus();
 
-      root.innerHTML = `
-        <div class="modal-backdrop" style="z-index:250;background:linear-gradient(145deg,#0f172a 0%,#1e3a8a 100%);padding:16px;align-items:center;">
-          <div class="modal modal-sm" style="max-width:400px;border-radius:18px;max-height:94dvh;" role="dialog" aria-modal="true">
-            <div class="modal-body stack-md" style="padding:22px 20px;">
-              <div class="text-center stack-sm" style="align-items:center;">
-                ${logoUrl ? `<img src="${logoUrl}" alt="Logo" style="width:62px;height:62px;object-fit:contain;border-radius:14px;background:#fff;border:1px solid var(--border);padding:4px;box-shadow:var(--shadow-sm);" />` : ''}
-                <div>
-                  <div style="font-size:18px;font-weight:800;color:var(--text-main);">${F.esc(s.company.tradeName || s.company.name || 'GeStock Pro')}</div>
-                  <div class="text-muted" style="font-size:12px;">Saisissez votre code d'accès (PIN) pour ouvrir le logiciel</div>
-                </div>
-              </div>
+    const sel = root.querySelector('#pin-user-sel');
+    if (sel) sel.addEventListener('change', (e) => { selectedUserId = e.target.value; errMsg = ''; updatePinUI(false); });
 
-              <div class="form-group" style="margin:0;">
-                <label class="form-label" style="font-size:12px;">Utilisateur / Poste</label>
-                <select class="select" id="pin-user-sel">
-                  ${activeUsers.map(u => {
-                    const rDef = Store.ROLE_DEFINITIONS[u.role] || { label: u.role };
-                    return `<option value="${F.esc(u.id)}" ${selectedUserId === u.id ? 'selected' : ''}>${F.esc(u.name)} — ${F.esc(rDef.label)}</option>`;
-                  }).join('')}
-                </select>
-              </div>
+    if (inpEl) {
+      inpEl.addEventListener('input', (e) => {
+        const cleaned = e.target.value.replace(/\D/g, '').slice(0, 8);
+        pinValue = cleaned;
+        if (e.target.value !== cleaned) e.target.value = cleaned;
+        errMsg = '';
+        updatePinUI(false);
+      });
+    }
 
-              <form id="pin-login-form" class="stack-sm">
-                <div style="display:flex;justify-content:center;gap:10px;padding:8px 0;">${dots}</div>
-                <input type="password" inputmode="numeric" pattern="[0-9]*" id="pin-code-input" class="input mono text-center" placeholder="Code PIN" value="${F.esc(pinValue)}" autocomplete="off" style="font-size:20px;letter-spacing:0.35em;font-weight:700;" />
-                ${errMsg ? `<div class="text-danger text-center" style="font-size:12px;font-weight:600;">${F.esc(errMsg)}</div>` : ''}
-
-                <!-- Pavé numérique tactile -->
-                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
-                  ${['1','2','3','4','5','6','7','8','9'].map(d => `<button type="button" class="btn btn-secondary" data-pin-digit="${d}" style="min-height:46px;font-size:18px;font-weight:700;">${d}</button>`).join('')}
-                  <button type="button" class="btn btn-ghost" id="pin-clear" style="min-height:46px;font-size:13px;">Effacer</button>
-                  <button type="button" class="btn btn-secondary" data-pin-digit="0" style="min-height:46px;font-size:18px;font-weight:700;">0</button>
-                  <button type="button" class="btn btn-ghost" id="pin-back" style="min-height:46px;font-size:18px;">⌫</button>
-                </div>
-
-                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;margin-top:6px;">Accéder au logiciel</button>
-              </form>
-
-              <div class="text-center">
-                <button type="button" class="btn btn-ghost btn-sm" id="pin-toggle-hint" style="font-size:11.5px;color:var(--text-muted);">${showHint ? 'Masquer les codes par défaut' : 'Besoin des codes par défaut ?'}</button>
-                ${showHint ? `
-                  <div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);font-size:11.5px;color:var(--text-secondary);">
-                    Admin : <strong class="mono">1234</strong> · Gérant : <strong class="mono">2222</strong> · Caissier : <strong class="mono">1111</strong> · Magasinier : <strong class="mono">3333</strong>
-                  </div>
-                ` : ''}
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
-
-      const sel = root.querySelector('#pin-user-sel');
-      if (sel) sel.addEventListener('change', (e) => { selectedUserId = e.target.value; errMsg = ''; });
-
-      const inp = root.querySelector('#pin-code-input');
-      if (inp) {
-        if (global.innerWidth > 860) inp.focus();
-        inp.addEventListener('input', (e) => {
-          pinValue = e.target.value.replace(/\D/g, '').slice(0, 8);
+    root.querySelectorAll('[data-pin-digit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (pinValue.length < 8) {
+          pinValue += btn.dataset.pinDigit;
           errMsg = '';
-        });
-      }
-
-      root.querySelectorAll('[data-pin-digit]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (pinValue.length < 8) {
-            pinValue += btn.dataset.pinDigit;
-            errMsg = '';
-            drawLock();
-          }
-        });
+          updatePinUI(true);
+        }
       });
+    });
 
-      const clr = root.querySelector('#pin-clear');
-      if (clr) clr.addEventListener('click', () => { pinValue = ''; errMsg = ''; drawLock(); });
-      const bck = root.querySelector('#pin-back');
-      if (bck) bck.addEventListener('click', () => { pinValue = pinValue.slice(0, -1); errMsg = ''; drawLock(); });
-      const hnt = root.querySelector('#pin-toggle-hint');
-      if (hnt) hnt.addEventListener('click', () => { showHint = !showHint; drawLock(); });
+    root.querySelector('#pin-clear').addEventListener('click', () => { pinValue = ''; errMsg = ''; updatePinUI(true); });
+    root.querySelector('#pin-back').addEventListener('click', () => { pinValue = pinValue.slice(0, -1); errMsg = ''; updatePinUI(true); });
+    hintBtn.addEventListener('click', () => {
+      showHint = !showHint;
+      hintBox.style.display = showHint ? 'block' : 'none';
+      hintBtn.textContent = showHint ? 'Masquer les codes par défaut' : 'Besoin des codes par défaut ?';
+    });
 
-      root.querySelector('#pin-login-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        tryUnlock();
-      });
-    }
-
-    drawLock();
+    root.querySelector('#pin-login-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      tryUnlock();
+    });
   }
 
   function bootstrap() {
@@ -841,7 +896,6 @@
       global.Gestock.Sync.bootstrap().then((st) => {
         updateSyncChip(st);
         refreshChrome();
-        if (!isUserEditing()) renderCurrentView();
       });
     }
 
@@ -893,6 +947,38 @@
     }
   }
 
+  function bindLiveTableSearch(inputEl, container, onChange) {
+    if (!inputEl) return;
+    inputEl.addEventListener('input', (e) => {
+      const val = e.target.value;
+      if (typeof onChange === 'function') onChange(val);
+      const q = val.trim().toLowerCase();
+      const tbody = container.querySelector('tbody');
+      if (!tbody) return;
+      const rows = tbody.querySelectorAll('tr');
+      let shown = 0;
+      rows.forEach((tr) => {
+        if (tr.classList.contains('live-search-empty')) return;
+        const txt = (tr.textContent || '').toLowerCase();
+        const ok = !q || txt.includes(q);
+        tr.style.display = ok ? '' : 'none';
+        if (ok) shown++;
+      });
+      let emptyRow = tbody.querySelector('.live-search-empty');
+      if (shown === 0 && rows.length > 0) {
+        if (!emptyRow) {
+          emptyRow = document.createElement('tr');
+          emptyRow.className = 'live-search-empty';
+          emptyRow.innerHTML = '<td colspan="12" class="text-center text-muted" style="padding:28px;">Aucun résultat pour cette recherche.</td>';
+          tbody.appendChild(emptyRow);
+        }
+        emptyRow.style.display = '';
+      } else if (emptyRow) {
+        emptyRow.style.display = 'none';
+      }
+    });
+  }
+
   global.Gestock = global.Gestock || {};
   global.Gestock.App = {
     navigate,
@@ -905,6 +991,7 @@
     doubleConfirmDelete,
     lockAppSession,
     showPinLockScreen,
+    bindLiveTableSearch,
     toast
   };
 

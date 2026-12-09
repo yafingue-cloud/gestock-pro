@@ -380,7 +380,9 @@
   display: none;
 }
 
-.pos-mobile-quickbar {
+.pos-mobile-quickbar,
+.pos-mobile-float-bar,
+.pos-mob-back-btn {
   display: none;
 }
 
@@ -469,7 +471,7 @@
     overscroll-behavior-y: contain;
   }
   .main-content.pos-mode {
-    padding: 8px 10px calc(78px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px calc(136px + env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
     display: block;
   }
@@ -479,24 +481,27 @@
     top: -8px;
     z-index: 25;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     gap: 8px;
     padding: 8px 10px;
     margin: -8px -10px 10px;
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(8px);
+    background: #ffffff;
     border-bottom: 1px solid var(--border);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  }
+
+  .pos-mob-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
   }
 
   .pos-mob-switch {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    flex: 1;
-    min-width: 175px;
+    gap: 3px;
+    flex: 1.1;
     background: var(--bg-subtle);
     padding: 3px;
     border-radius: 9px;
@@ -505,30 +510,97 @@
 
   .pos-mob-switch .btn {
     min-height: 36px;
-    padding: 6px 8px;
-    font-size: 12.5px;
+    padding: 5px 6px;
+    font-size: 12px;
     width: 100%;
+  }
+
+  .pos-mob-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    flex: 1;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+
+  .pos-mob-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 36px;
+    padding: 4px 6px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: transparent;
+  }
+
+  .pos-mob-tab.active {
+    background: var(--bg-surface);
+    color: var(--primary);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  }
+
+  .pos-mob-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  /* Mode 2 vues propres sur mobile : soit Produits, soit Panier & Encaissement */
+  .pos-layout.mob-show-catalog .pos-cart {
+    display: none;
+  }
+  .pos-layout.mob-show-cart .pos-catalog {
+    display: none;
+  }
+  .pos-desktop-mode-switch {
+    display: none !important;
+  }
+  .pos-mob-back-btn {
+    display: inline-flex;
   }
 
   .pos-layout {
     grid-template-columns: 1fr;
     height: auto;
-    gap: 12px;
+    gap: 10px;
   }
   .pos-catalog {
     min-height: auto;
     gap: 10px;
   }
   .pos-grid {
-    max-height: 46vh;
+    max-height: none;
+    overflow: visible;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     padding-right: 0;
-    -webkit-overflow-scrolling: touch;
   }
   .pos-cart {
     min-height: auto;
     overflow: visible;
+  }
+
+  .pos-mobile-float-bar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+    z-index: 35;
   }
 
   .grid-2, .grid-3 { grid-template-columns: 1fr; gap: 12px; }

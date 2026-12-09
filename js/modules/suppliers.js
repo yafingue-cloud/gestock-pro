@@ -289,7 +289,7 @@
 
     container.querySelectorAll('[data-suptab]').forEach(b => b.addEventListener('click', () => { mainTab = b.dataset.suptab; render(container); }));
     const sInp = container.querySelector('#sup-acc-search');
-    if (sInp) sInp.addEventListener('input', (e) => { searchQuery = e.target.value; render(container); const el = container.querySelector('#sup-acc-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+    global.Gestock.App.bindLiveTableSearch(sInp, container, (v) => { searchQuery = v; });
 
     const b1 = container.querySelector('#btn-new-sup-inv'); if (b1) b1.addEventListener('click', () => openSupplierInvoiceModal(null));
     const b2 = container.querySelector('#btn-new-sup-inv-2'); if (b2) b2.addEventListener('click', () => openSupplierInvoiceModal(null));

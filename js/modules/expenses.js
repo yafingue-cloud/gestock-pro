@@ -177,7 +177,7 @@
       </div>
     `;
 
-    container.querySelector('#exp-search').addEventListener('input', (e) => { searchQuery = e.target.value; render(container); });
+    global.Gestock.App.bindLiveTableSearch(container.querySelector('#exp-search'), container, (v) => { searchQuery = v; });
     container.querySelector('#exp-from').addEventListener('change', (e) => { dateFrom = e.target.value; render(container); });
     container.querySelector('#exp-to').addEventListener('change', (e) => { dateTo = e.target.value; render(container); });
     const clrBtn = container.querySelector('#exp-clear-dates');

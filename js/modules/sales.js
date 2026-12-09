@@ -153,13 +153,7 @@
 
     container.querySelectorAll('[data-saletab]').forEach(b => b.addEventListener('click', () => { activeTab = b.dataset.saletab; render(container); }));
 
-    const sInp = container.querySelector('#sales-search');
-    sInp.addEventListener('input', (e) => {
-      searchQuery = e.target.value;
-      render(container);
-      const el = container.querySelector('#sales-search');
-      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-    });
+    global.Gestock.App.bindLiveTableSearch(container.querySelector('#sales-search'), container, (v) => { searchQuery = v; });
     container.querySelector('#sales-type-filter').addEventListener('change', (e) => { typeFilter = e.target.value; render(container); });
     container.querySelector('#sales-from').addEventListener('change', (e) => { dateFrom = e.target.value; render(container); });
     container.querySelector('#sales-to').addEventListener('change', (e) => { dateTo = e.target.value; render(container); });
