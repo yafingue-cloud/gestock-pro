@@ -20,14 +20,33 @@
   }
 
   /**
-   * Calcule les montants d'une ligne de facture / caisse
+   * Calcule les montants d'une ligne de facture / caisse / proforma
+   * Si overrideUnitTTC est fourni (>= 0), le calcul TTC reste exact sans dérive d'arrondi (1 FCFA)
    */
-  function computeLineAmounts(unitPriceHT, qty, discountPct, vatRate, decimals = 0) {
+  function computeLineAmounts(unitPriceHT, qty, discountPct, vatRate, decimals = 0, overrideUnitTTC = null) {
     const q = Math.max(0, Number(qty || 0));
-    const pHT = Math.max(0, Number(unitPriceHT || 0));
     const disc = Math.min(100, Math.max(0, Number(discountPct || 0)));
     const rate = Math.max(0, Number(vatRate || 0));
 
+    if (overrideUnitTTC != null && overrideUnitTTC !== '' && !isNaN(Number(overrideUnitTTC))) {
+      const uTTC = Math.max(0, Number(overrideUnitTTC));
+      const grossTTC = uTTC * q;
+      const totalTTC = roundMoney(grossTTC * (1 - disc / 100), decimals);
+      const divisor = 1 + rate / 100;
+      const netHT = roundMoney(totalTTC / divisor, decimals);
+      const vatAmount = roundMoney(totalTTC - netHT, decimals);
+      const grossHT = roundMoney(grossTTC / divisor, decimals);
+      const discountAmount = roundMoney(Math.max(0, grossHT - netHT), decimals);
+      return {
+        grossHT,
+        discountAmount,
+        netHT,
+        vatAmount,
+        totalTTC
+      };
+    }
+
+    const pHT = Math.max(0, Number(unitPriceHT || 0));
     const grossHT = pHT * q;
     const discountAmount = grossHT * (disc / 100);
     const netHT = roundMoney(grossHT - discountAmount, decimals);

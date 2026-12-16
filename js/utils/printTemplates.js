@@ -193,6 +193,104 @@
     `;
   }
 
+  function renderDeliveryNoteA4(invoice, customer, settings) {
+    const F = global.Gestock.Format;
+    const Store = global.Gestock.Store;
+    const c = settings.company;
+    const state = Store ? Store.getState() : { products: [] };
+    const blNumber = 'BL-' + String(invoice.number || '').replace(/^(FAC|TKT|VNT)-?/i, '');
+    const totalQty = (invoice.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
+
+    const rowsHtml = (invoice.items || []).map((it, idx) => {
+      const prod = (state.products || []).find(p => p.id === it.productId);
+      const unit = it.unit || (prod && prod.unit) || 'PCE';
+      const loc = prod && prod.location ? ` · Empl. ${F.esc(prod.location)}` : '';
+      return `
+        <tr>
+          <td style="text-align:center;color:#64748b;">${idx + 1}</td>
+          <td style="font-family:monospace;font-size:11px;">${F.esc(it.sku)}</td>
+          <td><strong>${F.esc(it.name)}</strong>${loc ? `<div style="color:#64748b;font-size:10px;">${loc.slice(3)}</div>` : ''}</td>
+          <td style="text-align:center;">${F.esc(unit)}</td>
+          <td style="text-align:right;font-weight:700;font-size:13px;">${it.qty}</td>
+          <td style="text-align:center;color:#94a3b8;">[ &nbsp;&nbsp; ] Conforme</td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div class="print-doc">
+        ${renderCompanyHeader(settings, {
+          title: 'BON DE LIVRAISON',
+          number: blNumber,
+          accentColor: '#0284c7',
+          borderColor: '#0284c7',
+          metaHtml: `Date livraison : <strong>${F.formatDate(F.todayISO())}</strong><br>Réf. Vente / Facture : <strong>${F.esc(invoice.number)}</strong> (${F.formatDate(invoice.date)})<br>Mode : <strong>${invoice.saleType === 'credit' ? 'Vente à Crédit' : 'Comptant'}</strong>`
+        })}
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;">
+          <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;">
+            <div style="font-size:10.5px;text-transform:uppercase;color:#64748b;font-weight:700;">Destinataire / Client Livré</div>
+            <div style="font-size:14px;font-weight:800;margin-top:3px;">${F.esc(customer ? customer.name : invoice.customerName)}</div>
+            ${customer && !customer.isWalkIn ? `
+              <div style="font-size:11.5px;color:#334155;margin-top:3px;">
+                Code : <strong>${F.esc(customer.code)}</strong>${customer.phone ? ' · Tél : ' + F.esc(customer.phone) : ''}<br>
+                ${customer.address ? 'Adresse : ' + F.esc(customer.address) : ''}
+              </div>
+            ` : '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">Livraison comptoir / directe</div>'}
+          </div>
+          <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:10px 14px;">
+            <div style="font-size:10.5px;text-transform:uppercase;color:#0369a1;font-weight:700;">Récapitulatif Expédition</div>
+            <div style="font-size:12.5px;margin-top:4px;line-height:1.55;">
+              <div>Nombre de références : <strong>${(invoice.items || []).length} article(s)</strong></div>
+              <div>Quantité totale livrée : <strong>${totalQty} unité(s)</strong></div>
+              <div>Préparé par : <strong>${F.esc(invoice.user || 'Magasin')}</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center;">#</th>
+              <th>Réf. / SKU</th>
+              <th>Désignation du Produit</th>
+              <th style="text-align:center;width:72px;">Unité</th>
+              <th style="text-align:right;width:110px;">Qté Livrée</th>
+              <th style="text-align:center;width:130px;">Contrôle Réception</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:800;">
+              <td colspan="4" style="text-align:right;">TOTAL QUANTITÉS LIVRÉES</td>
+              <td style="text-align:right;font-size:13.5px;">${totalQty}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div class="no-break" style="margin-top:16px;padding:10px 12px;border:1px dashed #94a3b8;border-radius:6px;font-size:11.5px;color:#334155;">
+          <div style="font-weight:700;margin-bottom:4px;">Observations / Réserves à la livraison :</div>
+          <div>${invoice.notes ? F.esc(invoice.notes) : 'Marchandises reconnues conformes en quantité et en qualité à la réception.'}</div>
+          <div style="height:24px;border-bottom:1px dotted #cbd5e1;margin-top:6px;"></div>
+        </div>
+
+        <div class="no-break" style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:28px;font-size:11.5px;">
+          <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;min-height:86px;">
+            <div style="font-weight:700;color:#0f172a;">Visa Expéditeur / Magasinier</div>
+            <div style="font-size:10.5px;color:#64748b;">${F.esc(c.name)} · Date &amp; Signature</div>
+          </div>
+          <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;min-height:86px;">
+            <div style="font-weight:700;color:#0f172a;">Bon pour Réception Conforme (Client)</div>
+            <div style="font-size:10.5px;color:#64748b;">Nom du réceptionnaire, Date, Cachet &amp; Signature</div>
+          </div>
+        </div>
+
+        ${renderPrintFooter({ operatorName: invoice.user, operationDateTime: invoice.timestamp || invoice.date, settings })}
+      </div>
+    `;
+  }
+
   function renderTicket80mm(invoice, settings) {
     const F = global.Gestock.Format;
     const c = settings.company;
@@ -299,10 +397,28 @@
     `;
   }
 
-  function renderCustomerStatement(customer, ledger, summary, settings) {
+  function renderCustomerStatement(customer, ledger, summary, settings, periodInfo = null) {
     const F = global.Gestock.Format;
-    const c = settings.company;
     const fmt = (v) => F.formatMoney(v, settings);
+    const hasPeriod = Boolean(periodInfo && (periodInfo.dateFrom || periodInfo.dateTo));
+    const periodLabel = hasPeriod
+      ? `Période : ${periodInfo.dateFrom ? F.formatDate(periodInfo.dateFrom) : 'Début'} au ${periodInfo.dateTo ? F.formatDate(periodInfo.dateTo) : F.formatDate(F.todayISO())}`
+      : 'Période : Historique complet';
+    const openingBal = hasPeriod ? Number(periodInfo.openingBalance || 0) : 0;
+    const totDebit = hasPeriod ? Number(periodInfo.periodDebit || 0) : Number(summary.totalInvoiced || 0);
+    const totCredit = hasPeriod ? Number(periodInfo.periodCredit || 0) : Number(summary.totalPaid || 0);
+    const endBal = hasPeriod ? Number(periodInfo.closingBalance || 0) : Number(summary.balanceDue || 0);
+
+    const openingRow = hasPeriod && periodInfo.dateFrom ? `
+      <tr style="background:#f8fafc;font-style:italic;">
+        <td>${F.formatDate(periodInfo.dateFrom)}</td>
+        <td style="font-family:monospace;">REPORT</td>
+        <td>Solde antérieur (report avant période)</td>
+        <td style="text-align:right;"></td>
+        <td style="text-align:right;"></td>
+        <td style="text-align:right;"><strong>${fmt(openingBal)}</strong></td>
+      </tr>
+    ` : '';
 
     const rows = ledger.map((line) => `
       <tr>
@@ -318,19 +434,20 @@
     return `
       <div class="print-doc">
         ${renderCompanyHeader(settings, {
-          title: 'RELEVÉ DE COMPTE CLIENT',
-          metaHtml: `Édité le <strong>${F.formatDate(F.todayISO())}</strong>`
+          title: 'RELEVÉ DE COMPTE CLIENT DÉTAILLÉ',
+          metaHtml: `${F.esc(periodLabel)}<br>Édité le <strong>${F.formatDate(F.todayISO())}</strong>`
         })}
 
         <div style="display:flex;justify-content:space-between;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px;margin-bottom:14px;">
           <div>
             <div style="font-size:14px;font-weight:700;">${F.esc(customer.name)} (${F.esc(customer.code)})</div>
             <div style="font-size:11.5px;color:#475569;">${F.esc(customer.address || '')} · ${F.esc(customer.phone || '')} · ${F.esc(customer.taxId || '')}</div>
+            <div style="font-size:11px;color:#64748b;margin-top:3px;">Délai paiement : ${customer.paymentTermDays}j · Plafond autorisé : ${fmt(customer.creditLimit)}</div>
           </div>
           <div style="text-align:right;">
-            <div style="font-size:11px;color:#64748b;">Solde dû actuel</div>
+            <div style="font-size:11px;color:#64748b;">Solde dû global actuel</div>
             <div style="font-size:18px;font-weight:800;color:${summary.balanceDue > 0 ? '#dc2626' : '#059669'};">${fmt(summary.balanceDue)}</div>
-            <div style="font-size:11px;color:#475569;">Plafond autorisé : ${fmt(customer.creditLimit)}</div>
+            ${summary.overdueAmount > 0 ? `<div style="font-size:11px;color:#dc2626;font-weight:700;">Dont échu : ${fmt(summary.overdueAmount)}</div>` : ''}
           </div>
         </div>
 
@@ -341,17 +458,17 @@
               <th>Pièce</th>
               <th>Libellé</th>
               <th style="text-align:right;">Débit (Factures)</th>
-              <th style="text-align:right;">Crédit (Règlements)</th>
+              <th style="text-align:right;">Crédit (Règlements / Avoirs)</th>
               <th style="text-align:right;">Solde Progressif</th>
             </tr>
           </thead>
-          <tbody>${rows}</tbody>
+          <tbody>${openingRow}${rows || '<tr><td colspan="6" style="text-align:center;color:#64748b;">Aucune écriture sur cette période.</td></tr>'}</tbody>
           <tfoot>
             <tr style="font-weight:700;background:#f1f5f9;">
-              <td colspan="3">TOTAUX</td>
-              <td style="text-align:right;">${fmt(summary.totalInvoiced)}</td>
-              <td style="text-align:right;">${fmt(summary.totalPaid)}</td>
-              <td style="text-align:right;">${fmt(summary.balanceDue)}</td>
+              <td colspan="3">${hasPeriod ? 'TOTAUX DE LA PÉRIODE' : 'TOTAUX DU COMPTE'}</td>
+              <td style="text-align:right;">${fmt(totDebit)}</td>
+              <td style="text-align:right;">${fmt(totCredit)}</td>
+              <td style="text-align:right;">${fmt(endBal)}</td>
             </tr>
           </tfoot>
         </table>
@@ -464,14 +581,17 @@
     printInvoiceA4(invoice, customer, settings) {
       triggerPrint(renderInvoiceA4(invoice, customer, settings));
     },
+    printDeliveryNoteA4(invoice, customer, settings) {
+      triggerPrint(renderDeliveryNoteA4(invoice, customer, settings));
+    },
     printTicket80mm(invoice, settings) {
       triggerPrint(renderTicket80mm(invoice, settings));
     },
     printPaymentReceipt(payment, customer, settings) {
       triggerPrint(renderPaymentReceipt(payment, customer, settings));
     },
-    printCustomerStatement(customer, ledger, summary, settings) {
-      triggerPrint(renderCustomerStatement(customer, ledger, summary, settings));
+    printCustomerStatement(customer, ledger, summary, settings, periodInfo = null) {
+      triggerPrint(renderCustomerStatement(customer, ledger, summary, settings, periodInfo));
     },
     printPurchaseOrderA4(po, supplier, settings) {
       triggerPrint(renderPurchaseOrderA4(po, supplier, settings));

@@ -227,7 +227,11 @@
       validUntil: existing ? existing.validUntil : F.addDaysISO(F.todayISO(), 15),
       notes: existing ? (existing.notes || '') : 'Offre valable 15 jours à compter de la date d\'émission.',
       lines: existing
-        ? existing.items.map(l => ({ productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0 }))
+        ? existing.items.map(l => {
+          const p = state.products.find(x => x.id === l.productId);
+          const uTTC = l.unitPriceTTC != null ? Number(l.unitPriceTTC) : (p ? Number(p.salePriceTTC) : V.ttcFromHt(l.unitPriceHT || 0, l.vatRate || 0, dec));
+          return { productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0, unitPriceTTC: uTTC };
+        })
         : []
     };
 
@@ -236,11 +240,13 @@
       const detailed = draft.lines.map((l, idx) => {
         const p = state.products.find(x => x.id === l.productId);
         if (!p) return null;
-        const calc = V.computeLineAmounts(p.salePriceHT, l.qty, l.discountPct, p.vatRate, dec);
+        const uTTC = l.unitPriceTTC != null && !isNaN(Number(l.unitPriceTTC)) ? Math.max(0, Number(l.unitPriceTTC)) : Number(p.salePriceTTC || 0);
+        const uHT = V.htFromTtc(uTTC, p.vatRate, 2);
+        const calc = V.computeLineAmounts(uHT, l.qty, l.discountPct, p.vatRate, dec, uTTC);
         totalHT += calc.netHT;
         totalVAT += calc.vatAmount;
         totalTTC += calc.totalTTC;
-        return { idx, product: p, ...l, ...calc };
+        return { idx, product: p, ...l, unitPriceTTC: uTTC, unitPriceHT: uHT, ...calc };
       }).filter(Boolean);
       return {
         detailed,
@@ -294,22 +300,26 @@
               ` : ''}
             </div>
 
-            <!-- Ajout de lignes produits -->
+            <!-- Ajout de lignes produits avec saisie assistée + prix de vente personnalisable -->
             <div style="padding:12px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border);" class="stack-sm">
-              <div class="font-semibold" style="font-size:13px;">Ajouter un produit à la proforma</div>
+              <div class="font-semibold" style="font-size:13px;">Ajouter un produit à la proforma (Saisie assistée &amp; Prix de vente)</div>
               <div class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end;">
-                <div class="form-group" style="flex:3;min-width:210px;margin:0;">
-                  <label class="form-label">Produit</label>
+                <div class="form-group" style="flex:3;min-width:220px;margin:0;">
+                  <label class="form-label">Produit (rechercher par nom, SKU ou code-barres)</label>
                   <select class="select" id="prfm-add-prod">
                     <option value="">-- Sélectionner un produit --</option>
                     ${activeProducts.map(p => `<option value="${F.esc(p.id)}">${F.esc(p.name)} (${F.esc(p.sku)}) — ${fmt(p.salePriceTTC)} [Stock: ${p.stockQty}]</option>`).join('')}
                   </select>
                 </div>
-                <div class="form-group" style="width:90px;margin:0;">
+                <div class="form-group" style="width:130px;margin:0;">
+                  <label class="form-label">Prix Vente TTC (${F.esc(state.settings.finance.currencySymbol)})</label>
+                  <input type="text" inputmode="numeric" class="input num font-semibold" id="prfm-add-price" value="" placeholder="Auto" style="text-align:right;" />
+                </div>
+                <div class="form-group" style="width:78px;margin:0;">
                   <label class="form-label">Qté</label>
                   <input type="number" min="1" step="1" class="input num" id="prfm-add-qty" value="1" />
                 </div>
-                <div class="form-group" style="width:90px;margin:0;">
+                <div class="form-group" style="width:78px;margin:0;">
                   <label class="form-label">Rem. %</label>
                   <input type="number" min="0" max="${state.settings.pos.maxDiscountPercent || 25}" step="0.5" class="input num" id="prfm-add-disc" value="0" />
                 </div>
@@ -323,29 +333,34 @@
                 <thead>
                   <tr>
                     <th>Produit</th>
-                    <th class="text-right">PU TTC</th>
-                    <th class="text-center" style="width:90px;">Qté</th>
-                    <th class="text-center" style="width:80px;">Rem %</th>
+                    <th class="text-right" style="width:135px;">Prix Vente TTC</th>
+                    <th class="text-center" style="width:84px;">Qté</th>
+                    <th class="text-center" style="width:76px;">Rem %</th>
                     <th class="text-right">Total TTC</th>
-                    <th style="width:40px;"></th>
+                    <th style="width:36px;"></th>
                   </tr>
                 </thead>
                 <tbody>
                   ${totals.detailed.length === 0
                     ? '<tr><td colspan="6" class="text-center text-muted" style="padding:20px;">Ajoutez au moins un article ci-dessus.</td></tr>'
-                    : totals.detailed.map(l => `
+                    : totals.detailed.map(l => {
+                      const isCustomPrice = Math.round(Number(l.unitPriceTTC)) !== Math.round(Number(l.product.salePriceTTC));
+                      return `
                       <tr>
                         <td>
                           <div class="font-semibold">${F.esc(l.product.name)}</div>
-                          <div class="text-muted mono" style="font-size:11px;">${F.esc(l.product.sku)} · TVA ${l.product.vatRate}% · Stock actuel: ${l.product.stockQty}</div>
+                          <div class="text-muted mono" style="font-size:11px;">${F.esc(l.product.sku)} · TVA ${l.product.vatRate}% · Stock : ${l.product.stockQty}${isCustomPrice ? ' · Tarif cat. ' + fmt(l.product.salePriceTTC) : ''}</div>
                         </td>
-                        <td class="text-right money">${fmt(l.product.salePriceTTC)}</td>
-                        <td class="text-center"><input type="number" min="1" class="input num prfm-l-qty" data-idx="${l.idx}" value="${l.qty}" style="width:70px;text-align:center;padding:4px 6px;" /></td>
-                        <td class="text-center"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent || 25}" class="input num prfm-l-disc" data-idx="${l.idx}" value="${l.discountPct}" style="width:62px;text-align:center;padding:4px 6px;" /></td>
-                        <td class="text-right money font-bold">${fmt(l.totalTTC)}</td>
+                        <td class="text-right">
+                          <input type="text" inputmode="numeric" class="input num font-semibold prfm-l-price" data-idx="${l.idx}" value="${l.unitPriceTTC}" style="width:120px;text-align:right;padding:4px 7px;${isCustomPrice ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}" title="Prix de vente unitaire TTC modifiable" />
+                        </td>
+                        <td class="text-center"><input type="number" min="1" class="input num prfm-l-qty" data-idx="${l.idx}" value="${l.qty}" style="width:68px;text-align:center;padding:4px 6px;" /></td>
+                        <td class="text-center"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent || 25}" class="input num prfm-l-disc" data-idx="${l.idx}" value="${l.discountPct}" style="width:60px;text-align:center;padding:4px 6px;" /></td>
+                        <td class="text-right money font-bold" data-prfm-ltot="${l.idx}">${fmt(l.totalTTC)}</td>
                         <td class="text-right"><button type="button" class="btn-icon text-danger prfm-l-rm" data-idx="${l.idx}">×</button></td>
                       </tr>
-                    `).join('')
+                    `;
+                    }).join('')
                   }
                 </tbody>
               </table>
@@ -358,11 +373,11 @@
                 <textarea class="textarea" id="prfm-notes" placeholder="Délai de livraison, validité de l'offre...">${F.esc(draft.notes)}</textarea>
               </div>
               <div style="padding:12px 14px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border);" class="stack-sm">
-                <div class="row-between"><span class="text-muted">Total Hors Taxes</span><strong class="money">${fmt(totals.totalHT)}</strong></div>
-                <div class="row-between"><span class="text-muted">Total TVA</span><strong class="money">${fmt(totals.totalVAT)}</strong></div>
+                <div class="row-between"><span class="text-muted">Total Hors Taxes</span><strong class="money" id="prfm-tot-ht">${fmt(totals.totalHT)}</strong></div>
+                <div class="row-between"><span class="text-muted">Total TVA</span><strong class="money" id="prfm-tot-vat">${fmt(totals.totalVAT)}</strong></div>
                 <div class="row-between" style="border-top:1px solid var(--border);padding-top:8px;font-size:16px;">
                   <span class="font-bold">TOTAL PROFORMA TTC</span>
-                  <strong class="money text-primary">${fmt(totals.totalTTC)}</strong>
+                  <strong class="money text-primary" id="prfm-tot-ttc">${fmt(totals.totalTTC)}</strong>
                 </div>
               </div>
             </div>
@@ -406,23 +421,83 @@
             drawModal();
           });
 
-          modalEl.querySelector('#prfm-add-btn').addEventListener('click', () => {
+          const addProdSel = modalEl.querySelector('#prfm-add-prod');
+          const addPriceInp = modalEl.querySelector('#prfm-add-price');
+          const addQtyInp = modalEl.querySelector('#prfm-add-qty');
+          const addDiscInp = modalEl.querySelector('#prfm-add-disc');
+
+          if (addProdSel) {
+            global.Gestock.App.enhanceProductSelect(addProdSel, {
+              products: activeProducts,
+              allowEmpty: true,
+              priceMode: 'sale',
+              placeholder: 'Taper nom, SKU ou code-barres du produit...',
+              onSelect(prod) {
+                if (addPriceInp && prod) {
+                  addPriceInp.value = String(prod.salePriceTTC != null ? prod.salePriceTTC : 0);
+                }
+              }
+            });
+          }
+
+          const doAddLine = () => {
             syncInputs();
-            const pid = modalEl.querySelector('#prfm-add-prod').value;
-            const qty = Math.max(1, Number(modalEl.querySelector('#prfm-add-qty').value || 1));
-            const disc = Math.max(0, Number(modalEl.querySelector('#prfm-add-disc').value || 0));
-            if (!pid) {
+            const pid = addProdSel ? addProdSel.value : '';
+            const prod = activeProducts.find(p => p.id === pid);
+            const qty = Math.max(1, Number((addQtyInp && addQtyInp.value) || 1));
+            const disc = Math.max(0, Number((addDiscInp && addDiscInp.value) || 0));
+            const rawPrice = addPriceInp ? String(addPriceInp.value || '').replace(/[^\d.,]/g, '').replace(',', '.') : '';
+            const customPriceTTC = rawPrice !== '' && !isNaN(Number(rawPrice)) ? Math.max(0, Number(rawPrice)) : (prod ? Number(prod.salePriceTTC || 0) : 0);
+            if (!pid || !prod) {
               global.Gestock.App.toast('Veuillez sélectionner un produit.', 'warning');
               return;
             }
-            const ex = draft.lines.find(l => l.productId === pid);
+            const ex = draft.lines.find(l => l.productId === pid && Math.round(Number(l.unitPriceTTC)) === Math.round(customPriceTTC));
             if (ex) {
               ex.qty += qty;
               ex.discountPct = disc;
             } else {
-              draft.lines.push({ productId: pid, qty, discountPct: disc });
+              draft.lines.push({ productId: pid, qty, discountPct: disc, unitPriceTTC: customPriceTTC });
             }
             drawModal();
+          };
+
+          modalEl.querySelector('#prfm-add-btn').addEventListener('click', doAddLine);
+          if (addPriceInp) {
+            addPriceInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAddLine(); } });
+          }
+
+          const refreshLineTotalsInPlace = () => {
+            const t = computeDraftTotals();
+            t.detailed.forEach(dl => {
+              const cell = modalEl.querySelector(`[data-prfm-ltot="${dl.idx}"]`);
+              if (cell) cell.textContent = fmt(dl.totalTTC);
+            });
+            const htEl = modalEl.querySelector('#prfm-tot-ht');
+            const vatEl = modalEl.querySelector('#prfm-tot-vat');
+            const ttcEl = modalEl.querySelector('#prfm-tot-ttc');
+            if (htEl) htEl.textContent = fmt(t.totalHT);
+            if (vatEl) vatEl.textContent = fmt(t.totalVAT);
+            if (ttcEl) ttcEl.textContent = fmt(t.totalTTC);
+          };
+
+          modalEl.querySelectorAll('.prfm-l-price').forEach(inp => {
+            inp.addEventListener('input', (e) => {
+              const idx = Number(inp.dataset.idx);
+              const clean = e.target.value.replace(/[^\d.,]/g, '').replace(',', '.');
+              const num = Number(clean);
+              if (!isNaN(num) && clean !== '') {
+                draft.lines[idx].unitPriceTTC = Math.max(0, num);
+                refreshLineTotalsInPlace();
+              }
+            });
+            inp.addEventListener('change', () => {
+              syncInputs();
+              const idx = Number(inp.dataset.idx);
+              const clean = String(inp.value || '').replace(/[^\d.,]/g, '').replace(',', '.');
+              draft.lines[idx].unitPriceTTC = Math.max(0, Number(clean || 0));
+              drawModal();
+            });
           });
 
           modalEl.querySelectorAll('.prfm-l-qty').forEach(inp => {
@@ -704,11 +779,13 @@
                     footer: `
                       <button class="btn btn-secondary" id="cv-tkt">Ticket 80mm</button>
                       <button class="btn btn-soft-primary" id="cv-a4">Facture A4</button>
+                      <button class="btn btn-secondary" id="cv-bl">Bon Livraison</button>
                       <button class="btn btn-primary" id="cv-ok">Fermer</button>
                     `,
                     onMount(m2) {
                       m2.querySelector('#cv-tkt').addEventListener('click', () => global.Gestock.Print.printTicket80mm(invoice, Store.getState().settings));
                       m2.querySelector('#cv-a4').addEventListener('click', () => global.Gestock.Print.printInvoiceA4(invoice, invCustomer, Store.getState().settings));
+                      m2.querySelector('#cv-bl').addEventListener('click', () => global.Gestock.Print.printDeliveryNoteA4(invoice, invCustomer, Store.getState().settings));
                       m2.querySelector('#cv-ok').addEventListener('click', () => global.Gestock.App.closeModal());
                     }
                   });

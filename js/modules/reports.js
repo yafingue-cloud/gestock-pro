@@ -46,7 +46,8 @@
     { id: 'acc_aging', family: 'accounting', title: 'Balance Âgée Détaillée des Créances', desc: 'Ancienneté des créances par client (Non échues, 1-30j, 31-60j, 61-90j, +90j).' },
     { id: 'acc_margins', family: 'accounting', title: 'État des Marges par Produit & Résultat Net', desc: 'CA HT, Coût de revient IAS 2, marge brute, taux de marge par produit et résultat net après dépenses.' },
     { id: 'acc_sales_margin_detail', family: 'accounting', title: 'Marge Détaillée sur les Ventes (Factures / Tickets)', desc: 'Marge brute (FCFA et %) dégagée sur chaque vente de la période avec synthèse CA, CMV, Dépenses et Résultat Net.' },
-    { id: 'acc_expenses', family: 'accounting', title: 'État des Dépenses & Charges (Achats & Générales)', desc: 'Détail des frais accessoires liés aux achats et des dépenses d\'ordre général sur la période.' },
+    { id: 'acc_expenses', family: 'accounting', title: 'État des Dépenses & Charges (Achats, Clients & Générales)', desc: 'Détail des frais accessoires liés aux achats, dépenses liées aux clients et frais généraux sur la période.' },
+    { id: 'acc_expenses_client_nature', family: 'accounting', title: 'Récapitulatif Dépenses par Client & par Nature', desc: 'Synthèse croisée des dépenses par client, par nature (Achat, Client, Générale) et par catégorie comptable.' },
     { id: 'acc_syscohada', family: 'accounting', title: 'Brouillard Comptable SYSCOHADA / IFRS', desc: 'Écritures comptables équilibrées Débit / Crédit (411, 701, 4431, 571, 521).' },
     { id: 'acc_purchases_cn', family: 'accounting', title: 'État des Achats Fournisseurs & Avoirs', desc: 'Synthèse des bons de commande fournisseurs (BCF) et notes de crédit clients (AVR).' },
     { id: 'acc_suppliers_balance', family: 'accounting', title: 'Balance des Comptes Fournisseurs (401)', desc: 'Total facturé, réglé, solde dû et montants échus par fournisseur.' },
@@ -404,20 +405,78 @@
         { label: 'Résultat Net (après dépenses)', val: fmt(gm - expTotal) }
       ];
     } else if (reportId === 'acc_expenses') {
-      headers = ['N° Pièce', 'Date', 'Nature', 'Catégorie (Cpte)', 'Libellé / Lien Achat', 'Bénéficiaire', 'Mode', 'Montant'];
+      headers = ['N° Pièce', 'Date', 'Nature', 'Catégorie (Cpte)', 'Client / Lien Achat', 'Libellé', 'Mode', 'Montant'];
       const list = (state.expenses || []).filter(e => inPeriod(e.date)).sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
-      let totAll = 0, totPur = 0, totGen = 0;
+      let totAll = 0, totPur = 0, totCli = 0, totGen = 0;
       rows = list.map(e => {
         const a = Number(e.amount || 0);
         totAll += a;
-        if (e.type === 'purchase') totPur += a; else totGen += a;
-        return [e.number, F.formatDate(e.date), e.type === 'purchase' ? 'Liée Achat' : 'Générale', `${e.category} (${e.accountCode || '62'})`, `${e.label}${e.linkedDocNumber ? ' [' + e.linkedDocNumber + ']' : ''}`, e.beneficiary || '—', e.methodLabel || 'Espèces', fmt(a)];
+        if (e.type === 'purchase') totPur += a;
+        else if (e.type === 'client') totCli += a;
+        else totGen += a;
+        const natLbl = e.type === 'purchase' ? 'Liée Achat' : (e.type === 'client' ? 'Liée Client' : 'Générale');
+        const linkLbl = [e.customerName ? 'Client: ' + e.customerName : '', e.linkedDocNumber ? e.linkedDocNumber : '', e.supplierName || ''].filter(Boolean).join(' · ') || '—';
+        return [e.number, F.formatDate(e.date), natLbl, `${e.category} (${e.accountCode || '62'})`, linkLbl, e.label, e.methodLabel || 'Espèces', fmt(a)];
       });
       summaryCards = [
         { label: 'Total Dépenses', val: fmt(totAll) },
-        { label: 'Dépenses Achats', val: fmt(totPur) },
-        { label: 'Dépenses Générales', val: fmt(totGen) },
-        { label: 'Nombre d\'opérations', val: String(list.length) }
+        { label: 'Liées Clients', val: fmt(totCli) },
+        { label: 'Liées Achats', val: fmt(totPur) },
+        { label: 'Générales', val: fmt(totGen) }
+      ];
+    } else if (reportId === 'acc_expenses_client_nature') {
+      headers = ['Regroupement / Client', 'Nature', 'Catégorie (Cpte)', 'Nb Pièces', 'Montant Total', 'Part %'];
+      const list = (state.expenses || []).filter(e => inPeriod(e.date));
+      const recap = global.Gestock.Modules.Expenses.buildRecapData(list);
+      rows = [];
+      if (recap.byClient.length > 0) {
+        rows.push({ __groupHeader: true, text: `1. RÉCAPITULATIF PAR CLIENT (${recap.byClient.length} ligne(s))` });
+        recap.byClient.forEach(r => {
+          const pct = recap.totalAll > 0 ? Math.round((r.total / recap.totalAll) * 1000) / 10 : 0;
+          rows.push([
+            r.customerName + (r.customerCode ? ` (${r.customerCode})` : ''),
+            'Tous types',
+            `Client: ${fmt(r.totalClient)} · Achat: ${fmt(r.totalPurchase)} · Gén.: ${fmt(r.totalGeneral)}`,
+            String(r.count),
+            fmt(r.total),
+            pct + '%'
+          ]);
+        });
+      }
+      if (recap.byNature.length > 0) {
+        rows.push({ __groupHeader: true, text: `2. RÉCAPITULATIF PAR NATURE & CATÉGORIE (${recap.byNature.length} poste(s))` });
+        recap.byNature.forEach(r => {
+          const pct = recap.totalAll > 0 ? Math.round((r.total / recap.totalAll) * 1000) / 10 : 0;
+          rows.push([
+            r.linkedClientAmount > 0 ? `Dont clients : ${fmt(r.linkedClientAmount)}` : 'Charges globales',
+            r.natureLabel,
+            `${r.category} (${r.accountCode})`,
+            String(r.count),
+            fmt(r.total),
+            pct + '%'
+          ]);
+        });
+      }
+      if (recap.crossList.length > 0) {
+        rows.push({ __groupHeader: true, text: `3. VENTILATION CROISÉE CLIENT × NATURE (${recap.crossList.length} ligne(s))` });
+        recap.crossList.forEach(r => {
+          const pct = recap.totalAll > 0 ? Math.round((r.total / recap.totalAll) * 1000) / 10 : 0;
+          rows.push([
+            r.customerName,
+            r.natureLabel,
+            r.category,
+            String(r.count),
+            fmt(r.total),
+            pct + '%'
+          ]);
+        });
+      }
+      const totLinked = list.filter(e => Boolean(e.customerId)).reduce((s, e) => s + Number(e.amount || 0), 0);
+      summaryCards = [
+        { label: 'Total Dépenses', val: fmt(recap.totalAll) },
+        { label: 'Rattachées Clients', val: fmt(totLinked) },
+        { label: 'Clients concernés', val: String(recap.byClient.filter(x => x.customerId).length) },
+        { label: 'Postes de charges', val: String(recap.byNature.length) }
       ];
     } else if (reportId === 'acc_syscohada') {
       headers = ['Date', 'Jnl', 'Pièce', 'Compte', 'Tiers', 'Libellé', 'Débit', 'Crédit'];
@@ -795,7 +854,16 @@
     container.querySelector('#rep-from').addEventListener('change', (e) => { filters.dateFrom = e.target.value; render(container); });
     container.querySelector('#rep-to').addEventListener('change', (e) => { filters.dateTo = e.target.value; render(container); });
     const rp = container.querySelector('#rep-prod');
-    if (rp) rp.addEventListener('change', (e) => { filters.productId = e.target.value; render(container); });
+    if (rp) {
+      global.Gestock.App.enhanceProductSelect(rp, {
+        products: state.products,
+        includeDormant: true,
+        priceMode: 'sale',
+        compact: true,
+        placeholder: 'Rechercher un produit (nom, SKU)...'
+      });
+      rp.addEventListener('change', (e) => { filters.productId = e.target.value; render(container); });
+    }
 
     // Handlers des critères du Listing Produits Multi-Critères
     const bindLst = (id, key, isBool) => {

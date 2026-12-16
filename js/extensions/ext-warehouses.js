@@ -90,6 +90,14 @@
 
       const form = container.querySelector('#wh-transfer-form');
       if (form) {
+        const prodSel = form.querySelector('select[name="productId"]');
+        if (prodSel && global.Gestock.App && global.Gestock.App.enhanceProductSelect) {
+          global.Gestock.App.enhanceProductSelect(prodSel, {
+            products: activeProducts,
+            priceMode: 'cost',
+            placeholder: 'Rechercher un produit (nom, SKU)...'
+          });
+        }
         form.addEventListener('submit', (e) => {
           e.preventDefault();
           const fd = new FormData(form);

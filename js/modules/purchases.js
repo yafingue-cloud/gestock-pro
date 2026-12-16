@@ -298,6 +298,12 @@
             openOrRefresh();
           });
           modalEl.querySelectorAll('.po-line-prod').forEach(sel => {
+            global.Gestock.App.enhanceProductSelect(sel, {
+              products,
+              priceMode: 'cost',
+              compact: true,
+              placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+            });
             sel.addEventListener('change', () => {
               const i = Number(sel.dataset.idx);
               const p = products.find(x => x.id === sel.value);

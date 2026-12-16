@@ -6,7 +6,9 @@
 
   let mainTab = 'clients'; // 'clients' | 'invoices' | 'payments'
   let selectedCustomerId = null;
-  let customerSubTab = 'invoices'; // 'invoices' | 'payments' | 'ledger'
+  let customerSubTab = 'invoices'; // 'invoices' | 'payments' | 'products' | 'expenses' | 'ledger'
+  let custDateFrom = '';
+  let custDateTo = '';
   let searchQuery = '';
   let invoiceFilter = 'ALL'; // ALL | OPEN | OVERDUE | PAID
 
@@ -358,7 +360,7 @@
   }
 
   /**
-   * DOSSIER CLIENT COMPLET (Factures, Règlements & Relevé Grand-Livre Débit/Crédit)
+   * DOSSIER CLIENT ULTRA-DÉTAILLÉ (Factures, Règlements modifiables, Produits achetés, Dépenses client, Balance âgée & Grand-Livre par période)
    */
   function renderCustomerDetail(container, customerId) {
     const Store = global.Gestock.Store;
@@ -372,24 +374,103 @@
     }
 
     const c = s.customer;
-    const ledger = Store.getCustomerLedger(customerId);
+    const fullLedger = Store.getCustomerLedger(customerId);
     const fmt = (v) => F.formatMoney(v, state.settings);
+    const today = F.todayISO();
+    const canEditPay = Store.hasPermission('customers:payment') || Store.hasPermission('customers:edit');
+
+    const inCustPeriod = (dateStr) => {
+      if (!dateStr) return true;
+      const d = String(dateStr).slice(0, 10);
+      if (custDateFrom && d < custDateFrom) return false;
+      if (custDateTo && d > custDateTo) return false;
+      return true;
+    };
+
+    const periodInvoices = s.invoices.filter(i => inCustPeriod(i.date));
+    const periodPayments = s.payments.filter(p => inCustPeriod(p.date));
+    const clientExpensesAll = (state.expenses || []).filter(e => e.customerId === customerId).sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+    const clientExpenses = clientExpensesAll.filter(e => inCustPeriod(e.date));
+    const totalClientExpenses = clientExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const creditNotes = (state.creditNotes || []).filter(cn => cn.customerId === customerId && inCustPeriod(cn.date));
+    const totalCreditNotes = creditNotes.reduce((sum, cn) => sum + Number(cn.totalTTC || 0), 0);
+
+    // Report antérieur et grand-livre sur période
+    const priorLedger = custDateFrom ? fullLedger.filter(e => e.date < custDateFrom) : [];
+    const openingBalance = priorLedger.length > 0 ? priorLedger[priorLedger.length - 1].balance : 0;
+    const ledger = fullLedger.filter(e => inCustPeriod(e.date));
+    const periodDebit = ledger.reduce((sum, e) => sum + Number(e.debit || 0), 0);
+    const periodCredit = ledger.reduce((sum, e) => sum + Number(e.credit || 0), 0);
+    const closingBalance = ledger.length > 0 ? ledger[ledger.length - 1].balance : openingBalance;
+
+    // Ventilation des règlements par mode de paiement
+    const byMethod = {};
+    periodPayments.forEach(p => {
+      const k = p.methodLabel || 'Autres';
+      byMethod[k] = (byMethod[k] || 0) + Number(p.amount || 0);
+    });
+
+    // Balance âgée individuelle du client
+    const custAging = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90plus: 0 };
+    s.invoices.forEach(inv => {
+      const due = Math.max(0, Number(inv.balanceDue || 0));
+      if (due <= 0) return;
+      if (!inv.dueDate || inv.dueDate >= today) custAging.current += due;
+      else {
+        const late = F.daysBetween(inv.dueDate, today);
+        if (late <= 30) custAging.d1_30 += due;
+        else if (late <= 60) custAging.d31_60 += due;
+        else if (late <= 90) custAging.d61_90 += due;
+        else custAging.d90plus += due;
+      }
+    });
+
+    // Produits achetés par ce client sur la période
+    const boughtMap = {};
+    periodInvoices.forEach(inv => {
+      (inv.items || []).forEach(it => {
+        if (!boughtMap[it.productId]) {
+          boughtMap[it.productId] = {
+            productId: it.productId,
+            sku: it.sku,
+            name: it.name,
+            unit: it.unit || 'PCE',
+            invCount: 0,
+            totalQty: 0,
+            totalTTC: 0,
+            lastDate: inv.date
+          };
+        }
+        boughtMap[it.productId].invCount += 1;
+        boughtMap[it.productId].totalQty += Number(it.qty || 0);
+        boughtMap[it.productId].totalTTC += Number(it.totalTTC || 0);
+        if (inv.date > boughtMap[it.productId].lastDate) boughtMap[it.productId].lastDate = inv.date;
+      });
+    });
+    const boughtList = Object.values(boughtMap).sort((a, b) => b.totalTTC - a.totalTTC);
+
+    const periodInvoicedTTC = periodInvoices.reduce((sum, i) => sum + Number(i.totalTTC || 0), 0);
+    const periodPaidTotal = periodPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const cashInvCount = periodInvoices.filter(i => i.saleType === 'cash').length;
+    const creditInvCount = periodInvoices.filter(i => i.saleType === 'credit').length;
     const recoveryPct = s.totalInvoiced > 0 ? Math.round((s.totalPaid / s.totalInvoiced) * 100) : 100;
 
     let subBody = '';
     if (customerSubTab === 'invoices') {
       subBody = `
         <div class="card">
+          <div class="card-header">
+            <div class="card-title">Factures &amp; Ventes du Client (${periodInvoices.length})</div>
+            <span class="text-muted" style="font-size:12px;">Cliquez sur une ligne pour consulter le détail des articles et modifier les règlements imputés.</span>
+          </div>
           <div class="table-wrap">
             <table class="table">
               <thead>
                 <tr>
                   <th>N° Facture</th>
-                  <th>Date</th>
-                  <th>Échéance</th>
+                  <th>Date / Éch.</th>
+                  <th>Articles achetés</th>
                   <th>Mode</th>
-                  <th class="text-right">Total HT</th>
-                  <th class="text-right">TVA</th>
                   <th class="text-right">Total TTC</th>
                   <th class="text-right">Réglé</th>
                   <th class="text-right">Reste dû</th>
@@ -398,21 +479,27 @@
                 </tr>
               </thead>
               <tbody>
-                ${s.invoices.length === 0 ? '<tr><td colspan="11" class="text-center text-muted" style="padding:28px;">Aucune facture pour ce client.</td></tr>' : s.invoices.map(inv => {
+                ${periodInvoices.length === 0 ? '<tr><td colspan="9" class="text-center text-muted" style="padding:28px;">Aucune facture sur cette période.</td></tr>' : periodInvoices.map(inv => {
                   const st = F.getInvoiceStatusInfo(inv);
+                  const previewItems = (inv.items || []).slice(0, 2).map(it => `${it.qty}× ${it.name}`).join(', ') + ((inv.items || []).length > 2 ? ` (+${inv.items.length - 2})` : '');
                   return `
                     <tr class="clickable" data-d-inv="${F.esc(inv.id)}">
                       <td class="mono font-bold">${F.esc(inv.number)}</td>
-                      <td>${F.formatDate(inv.date)}</td>
-                      <td>${F.formatDate(inv.dueDate)}</td>
+                      <td>
+                        <div>${F.formatDate(inv.date)}</div>
+                        <div class="text-muted" style="font-size:11px;">Éch. ${F.formatDate(inv.dueDate)}</div>
+                      </td>
+                      <td style="max-width:240px;">
+                        <div class="truncate" style="font-size:12px;" title="${F.esc(previewItems)}">${F.esc(previewItems || '—')}</div>
+                        <div class="text-muted" style="font-size:11px;">${(inv.items || []).reduce((sum, x) => sum + Number(x.qty || 0), 0)} u. · Op. ${F.esc(inv.user || '—')}</div>
+                      </td>
                       <td><span class="badge ${inv.saleType === 'credit' ? 'badge-purple' : 'badge-neutral'}">${inv.saleType === 'credit' ? 'Crédit' : 'Comptant'}</span></td>
-                      <td class="text-right money">${fmt(inv.totalHT)}</td>
-                      <td class="text-right money">${fmt(inv.totalVAT)}</td>
                       <td class="text-right money font-semibold">${fmt(inv.totalTTC)}</td>
                       <td class="text-right money text-success">${fmt(inv.amountPaid)}</td>
                       <td class="text-right money font-bold ${inv.balanceDue > 0 ? 'text-danger' : 'text-muted'}">${fmt(inv.balanceDue)}</td>
                       <td><span class="badge ${st.badge}">${F.esc(st.label)}</span></td>
-                      <td class="text-right" data-stop-prop="1">
+                      <td class="text-right" data-stop-prop="1" style="white-space:nowrap;">
+                        <button class="btn btn-ghost btn-sm" data-d-inv-bl="${F.esc(inv.id)}" title="Imprimer Bon de Livraison A4">BL</button>
                         <button class="btn btn-ghost btn-sm" data-d-inv-print="${F.esc(inv.id)}">A4</button>
                         ${inv.balanceDue > 0 ? `<button class="btn btn-success btn-sm" data-d-inv-pay="${F.esc(inv.id)}">Régler</button>` : ''}
                       </td>
@@ -427,33 +514,131 @@
     } else if (customerSubTab === 'payments') {
       subBody = `
         <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Détail Complet des Règlements Client (${periodPayments.length})</div>
+              <div class="text-muted" style="font-size:12px;">Total encaissé sur la période : <strong class="money text-success">${fmt(periodPaidTotal)}</strong>${Object.keys(byMethod).length ? ' · ' + Object.entries(byMethod).map(([k, v]) => `${k}: ${fmt(v)}`).join(' · ') : ''}</div>
+            </div>
+            ${canEditPay ? '<button class="btn btn-success btn-sm" id="btn-pay-sub">+ Nouveau règlement</button>' : ''}
+          </div>
           <div class="table-wrap">
             <table class="table">
               <thead>
                 <tr>
                   <th>N° Reçu</th>
                   <th>Date</th>
-                  <th>Mode</th>
-                  <th>Référence</th>
+                  <th>Mode &amp; Réf.</th>
                   <th>Factures imputées</th>
-                  <th>Notes</th>
+                  <th>Opérateur / Notes</th>
                   <th class="text-right">Montant</th>
-                  <th class="text-right">Reçu</th>
+                  <th class="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                ${s.payments.length === 0 ? '<tr><td colspan="8" class="text-center text-muted" style="padding:28px;">Aucun règlement enregistré pour ce client.</td></tr>' : s.payments.map(p => `
+                ${periodPayments.length === 0 ? '<tr><td colspan="7" class="text-center text-muted" style="padding:28px;">Aucun règlement enregistré sur cette période.</td></tr>' : periodPayments.map(p => `
                   <tr>
                     <td class="mono font-bold">${F.esc(p.receiptNumber)}</td>
                     <td>${F.formatDate(p.date)}</td>
-                    <td><span class="badge badge-neutral">${F.esc(p.methodLabel)}</span></td>
-                    <td class="mono text-muted">${F.esc(p.reference || '—')}</td>
-                    <td class="mono" style="font-size:12px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join(', ') || '—'}</td>
-                    <td class="text-muted">${F.esc(p.notes || '—')}</td>
+                    <td>
+                      <span class="badge badge-neutral">${F.esc(p.methodLabel)}</span>
+                      ${p.reference ? `<div class="mono text-muted" style="font-size:11px;margin-top:2px;">${F.esc(p.reference)}</div>` : ''}
+                    </td>
+                    <td class="mono" style="font-size:11.5px;">${(p.allocations || []).map(a => `${F.esc(a.invoiceNumber)} (${fmt(a.amount)})`).join('<br>') || 'Acompte libre'}</td>
+                    <td>
+                      <div style="font-size:12px;">${F.esc(p.user || '—')}</div>
+                      ${p.notes ? `<div class="text-muted" style="font-size:11px;">${F.esc(p.notes)}</div>` : ''}
+                      ${p.updatedAt ? `<div class="text-primary" style="font-size:10.5px;">Modifié par ${F.esc(p.updatedBy || '—')} le ${F.formatDate(p.updatedAt.slice(0, 10))}</div>` : ''}
+                    </td>
                     <td class="text-right money font-bold text-success">${fmt(p.amount)}</td>
                     <td class="text-right" style="white-space:nowrap;">
-                      ${Store.hasPermission('customers:payment') ? `<button class="btn btn-secondary btn-sm" data-d-pay-edit="${F.esc(p.id)}">Modifier</button>` : ''}
-                      <button class="btn btn-soft-primary btn-sm" data-d-pay-print="${F.esc(p.id)}">Imprimer</button>
+                      ${canEditPay ? `<button class="btn btn-secondary btn-sm" data-d-pay-edit="${F.esc(p.id)}">Modifier</button>` : ''}
+                      <button class="btn btn-soft-primary btn-sm" data-d-pay-print="${F.esc(p.id)}">Reçu</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else if (customerSubTab === 'products') {
+      subBody = `
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Historique Détaillé des Produits Achetés par ${F.esc(c.name)} (${boughtList.length} réf.)</div>
+            <strong class="money text-primary">Total achats TTC : ${fmt(boughtList.reduce((sum, x) => sum + x.totalTTC, 0))}</strong>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Désignation Produit</th>
+                  <th class="text-center">Nb Achats</th>
+                  <th class="text-right">Quantité Totale</th>
+                  <th class="text-right">PU Moyen TTC</th>
+                  <th class="text-right">Total TTC</th>
+                  <th>Dernier Achat</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${boughtList.length === 0 ? '<tr><td colspan="7" class="text-center text-muted" style="padding:28px;">Aucun article acheté sur cette période.</td></tr>' : boughtList.map(b => `
+                  <tr>
+                    <td class="mono">${F.esc(b.sku)}</td>
+                    <td class="font-semibold">${F.esc(b.name)}</td>
+                    <td class="text-center"><span class="badge badge-neutral">${b.invCount}</span></td>
+                    <td class="text-right num font-bold">${b.totalQty} ${F.esc(b.unit)}</td>
+                    <td class="text-right money">${fmt(b.totalQty > 0 ? Math.round(b.totalTTC / b.totalQty) : 0)}</td>
+                    <td class="text-right money font-bold text-primary">${fmt(b.totalTTC)}</td>
+                    <td>${F.formatDate(b.lastDate)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else if (customerSubTab === 'expenses') {
+      const expByCat = {};
+      clientExpenses.forEach(e => {
+        const k = `${e.type === 'purchase' ? 'Achat' : (e.type === 'client' ? 'Client' : 'Générale')} · ${e.category}`;
+        expByCat[k] = (expByCat[k] || 0) + Number(e.amount || 0);
+      });
+      subBody = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Dépenses &amp; Charges liées à ${F.esc(c.name)} (${clientExpenses.length})</div>
+              <div class="text-muted" style="font-size:12px;">Total sur période : <strong class="money text-danger">${fmt(totalClientExpenses)}</strong>${Object.keys(expByCat).length ? ' · ' + Object.entries(expByCat).map(([k, v]) => `${k}: ${fmt(v)}`).join(' · ') : ''}</div>
+            </div>
+            ${Store.hasPermission('expenses:create') ? '<button class="btn btn-primary btn-sm" id="btn-cust-new-exp">+ Dépense pour ce client</button>' : ''}
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>N° Pièce</th>
+                  <th>Date</th>
+                  <th>Nature</th>
+                  <th>Catégorie</th>
+                  <th>Libellé</th>
+                  <th>Mode</th>
+                  <th class="text-right">Montant</th>
+                  <th class="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${clientExpenses.length === 0 ? '<tr><td colspan="8" class="text-center text-muted" style="padding:28px;">Aucune dépense liée à ce client sur la période.</td></tr>' : clientExpenses.map(e => `
+                  <tr>
+                    <td class="mono font-bold">${F.esc(e.number)}</td>
+                    <td>${F.formatDate(e.date)}</td>
+                    <td><span class="badge ${e.type === 'purchase' ? 'badge-warning' : (e.type === 'client' ? 'badge-purple' : 'badge-info')}">${e.type === 'purchase' ? 'Liée Achat' : (e.type === 'client' ? 'Liée Client' : 'Générale')}</span></td>
+                    <td>${F.esc(e.category)}</td>
+                    <td class="font-semibold">${F.esc(e.label)}</td>
+                    <td><span class="badge badge-neutral">${F.esc(e.methodLabel || 'Espèces')}</span></td>
+                    <td class="text-right money font-bold text-danger">${fmt(e.amount)}</td>
+                    <td class="text-right" style="white-space:nowrap;">
+                      ${Store.hasPermission('expenses:edit') ? `<button class="btn btn-secondary btn-sm" data-d-exp-edit="${F.esc(e.id)}">Modifier</button>` : ''}
                     </td>
                   </tr>
                 `).join('')}
@@ -468,11 +653,11 @@
           <div class="card-header">
             <div>
               <div class="card-title">Relevé de Compte Client — Grand-Livre Chronologique (Compte 411)</div>
-              <div class="text-muted" style="font-size:12px;">Détail intégral des facturations (Débit) et règlements (Crédit) avec solde progressif.</div>
+              <div class="text-muted" style="font-size:12px;">Détail intégral des facturations (Débit), règlements et avoirs (Crédit) avec solde progressif${custDateFrom ? ' (Solde antérieur : ' + fmt(openingBalance) + ')' : ''}.</div>
             </div>
             <div class="row">
               <button class="btn btn-secondary btn-sm" id="btn-export-ledger-csv">Exporter CSV</button>
-              <button class="btn btn-primary btn-sm" id="btn-print-statement">Imprimer Relevé</button>
+              <button class="btn btn-primary btn-sm" id="btn-print-statement">Imprimer Relevé A4</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -483,12 +668,24 @@
                   <th>Pièce</th>
                   <th>Libellé</th>
                   <th class="text-right">Débit (Factures)</th>
-                  <th class="text-right">Crédit (Règlements)</th>
+                  <th class="text-right">Crédit (Règlements / Avoirs)</th>
                   <th class="text-right">Solde Progressif</th>
+                  <th class="text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
-                ${ledger.length === 0 ? '<tr><td colspan="6" class="text-center text-muted" style="padding:28px;">Aucune écriture sur ce compte.</td></tr>' : ledger.map(line => `
+                ${custDateFrom ? `
+                  <tr style="background:var(--bg-subtle);font-style:italic;">
+                    <td>${F.formatDate(custDateFrom)}</td>
+                    <td class="mono font-semibold">REPORT</td>
+                    <td>Solde antérieur avant le ${F.formatDate(custDateFrom)}</td>
+                    <td></td>
+                    <td></td>
+                    <td class="text-right money font-bold ${openingBalance > 0 ? 'text-danger' : 'text-success'}">${fmt(openingBalance)}</td>
+                    <td></td>
+                  </tr>
+                ` : ''}
+                ${ledger.length === 0 ? '<tr><td colspan="7" class="text-center text-muted" style="padding:28px;">Aucune écriture sur cette période.</td></tr>' : ledger.map(line => `
                   <tr>
                     <td>${F.formatDate(line.date)}</td>
                     <td class="mono font-semibold">${F.esc(line.ref)}</td>
@@ -496,16 +693,21 @@
                     <td class="text-right money">${line.debit ? fmt(line.debit) : ''}</td>
                     <td class="text-right money text-success">${line.credit ? fmt(line.credit) : ''}</td>
                     <td class="text-right money font-bold ${line.balance > 0 ? 'text-danger' : 'text-success'}">${fmt(line.balance)}</td>
+                    <td class="text-right" style="white-space:nowrap;">
+                      ${line.type === 'payment' && canEditPay ? `<button class="btn btn-secondary btn-sm" data-d-pay-edit="${F.esc(line.id)}">Modifier</button>` : ''}
+                      ${line.type === 'invoice' ? `<button class="btn btn-ghost btn-sm" data-d-inv-open="${F.esc(line.id)}">Détail</button>` : ''}
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
               ${ledger.length > 0 ? `
                 <tfoot>
                   <tr style="background:var(--bg-subtle);font-weight:700;">
-                    <td colspan="3">TOTAUX DU COMPTE</td>
-                    <td class="text-right money">${fmt(s.totalInvoiced)}</td>
-                    <td class="text-right money text-success">${fmt(s.totalPaid)}</td>
-                    <td class="text-right money ${s.balanceDue > 0 ? 'text-danger' : 'text-success'}">${fmt(s.balanceDue)}</td>
+                    <td colspan="3">${(custDateFrom || custDateTo) ? 'TOTAUX DE LA PÉRIODE' : 'TOTAUX DU COMPTE'}</td>
+                    <td class="text-right money">${fmt(periodDebit)}</td>
+                    <td class="text-right money text-success">${fmt(periodCredit)}</td>
+                    <td class="text-right money ${closingBalance > 0 ? 'text-danger' : 'text-success'}">${fmt(closingBalance)}</td>
+                    <td></td>
                   </tr>
                 </tfoot>
               ` : ''}
@@ -522,19 +724,20 @@
           <div class="row" style="flex-wrap:wrap;">
             ${Store.hasPermission('customers:edit') ? '<button class="btn btn-secondary btn-sm" id="btn-edit-this-cust">Modifier fiche client</button>' : ''}
             ${Store.hasPermission('customers:whatsapp') ? '<button class="btn btn-sm" id="btn-wa-this-cust" style="background:#16a34a;color:#fff;">WhatsApp Situation</button>' : ''}
-            <button class="btn btn-soft-primary btn-sm" id="btn-print-stmt-top">Imprimer Relevé</button>
-            ${Store.hasPermission('customers:payment') ? '<button class="btn btn-success" id="btn-pay-this-cust">+ Encaisser un règlement</button>' : ''}
+            <button class="btn btn-soft-primary btn-sm" id="btn-print-stmt-top">Imprimer Relevé A4</button>
+            ${canEditPay ? '<button class="btn btn-success" id="btn-pay-this-cust">+ Encaisser un règlement</button>' : ''}
           </div>
         </div>
 
-        <!-- En-tête fiche client -->
+        <!-- En-tête fiche client + Plafond -->
         <div class="card card-body">
           <div class="row-between" style="flex-wrap:wrap;gap:16px;">
             <div>
-              <div class="row" style="gap:10px;">
+              <div class="row" style="gap:10px;flex-wrap:wrap;">
                 <h2 style="font-size:19px;font-weight:800;">${F.esc(c.name)}</h2>
                 <span class="badge badge-neutral mono">${F.esc(c.code)}</span>
                 <span class="badge badge-info">Délai : ${c.paymentTermDays}j</span>
+                ${s.balanceDue <= 0 ? '<span class="badge badge-success">Compte soldé</span>' : (s.overdueCount > 0 ? `<span class="badge badge-danger">${s.overdueCount} échue(s)</span>` : '<span class="badge badge-warning">Encours actif</span>')}
               </div>
               <div class="text-secondary" style="font-size:12.5px;margin-top:4px;">
                 ${c.taxId ? F.esc(c.taxId) + ' · ' : ''}${c.phone ? 'Tél: ' + F.esc(c.phone) + ' · ' : ''}${c.email ? F.esc(c.email) + ' · ' : ''}${F.esc(c.address || '')}
@@ -553,55 +756,115 @@
               </div>
             </div>
           </div>
+
+          <!-- Balance âgée individuelle du client -->
+          ${s.balanceDue > 0 ? `
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(5,1fr);gap:8px;">
+              <div class="spec-item" style="padding:6px 8px;text-align:center;"><div class="spec-label">Non échues</div><div class="spec-value money text-primary" style="font-size:12.5px;">${fmt(custAging.current)}</div></div>
+              <div class="spec-item" style="padding:6px 8px;text-align:center;"><div class="spec-label">1 – 30j</div><div class="spec-value money ${custAging.d1_30 > 0 ? 'text-warning' : ''}" style="font-size:12.5px;">${fmt(custAging.d1_30)}</div></div>
+              <div class="spec-item" style="padding:6px 8px;text-align:center;"><div class="spec-label">31 – 60j</div><div class="spec-value money ${custAging.d31_60 > 0 ? 'text-danger' : ''}" style="font-size:12.5px;">${fmt(custAging.d31_60)}</div></div>
+              <div class="spec-item" style="padding:6px 8px;text-align:center;"><div class="spec-label">61 – 90j</div><div class="spec-value money ${custAging.d61_90 > 0 ? 'text-danger' : ''}" style="font-size:12.5px;">${fmt(custAging.d61_90)}</div></div>
+              <div class="spec-item" style="padding:6px 8px;text-align:center;"><div class="spec-label">+ 90j</div><div class="spec-value money ${custAging.d90plus > 0 ? 'text-danger' : ''}" style="font-size:12.5px;">${fmt(custAging.d90plus)}</div></div>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Filtre période détaillé du compte client -->
+        <div class="card card-body-tight">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+            <div class="row-wrap" style="gap:8px;align-items:center;">
+              <span class="font-semibold" style="font-size:12.5px;">Période d'analyse :</span>
+              <input type="date" class="input" id="cd-from" value="${F.esc(custDateFrom)}" style="width:auto;padding:5px 8px;" />
+              <span class="text-muted">au</span>
+              <input type="date" class="input" id="cd-to" value="${F.esc(custDateTo)}" style="width:auto;padding:5px 8px;" />
+            </div>
+            <div class="pill-bar">
+              <button type="button" class="pill ${!custDateFrom && !custDateTo ? 'active' : ''}" data-cd-p="all">Tout</button>
+              <button type="button" class="pill" data-cd-p="month">Ce mois</button>
+              <button type="button" class="pill" data-cd-p="30d">30 jours</button>
+              <button type="button" class="pill" data-cd-p="90d">Trimestre</button>
+            </div>
+          </div>
         </div>
 
         <div class="grid-4">
           <div class="kpi-card">
-            <div class="kpi-label">Total Facturé TTC</div>
-            <div class="kpi-value money">${fmt(s.totalInvoiced)}</div>
-            <div class="kpi-sub">${s.invoices.length} facture(s)</div>
+            <div class="kpi-label">Facturé TTC ${(custDateFrom || custDateTo) ? '(Période)' : '(Global)'}</div>
+            <div class="kpi-value money">${fmt(periodInvoicedTTC)}</div>
+            <div class="kpi-sub">${periodInvoices.length} fact. (${cashInvCount} compt. · ${creditInvCount} crédit)</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Total Réglé</div>
-            <div class="kpi-value money text-success">${fmt(s.totalPaid)}</div>
-            <div class="kpi-sub">${s.payments.length} règlement(s)</div>
+            <div class="kpi-label">Réglé ${(custDateFrom || custDateTo) ? '(Période)' : '(Global)'}</div>
+            <div class="kpi-value money text-success">${fmt(periodPaidTotal)}</div>
+            <div class="kpi-sub">${periodPayments.length} règlement(s)${totalCreditNotes > 0 ? ' · Avoirs : ' + fmt(totalCreditNotes) : ''}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Solde Dû Actuel</div>
             <div class="kpi-value money ${s.balanceDue > 0 ? 'text-danger' : 'text-success'}">${fmt(s.balanceDue)}</div>
-            <div class="kpi-sub">${s.unpaidCount} facture(s) ouverte(s)</div>
+            <div class="kpi-sub">${s.unpaidCount} facture(s) ouverte(s) · Échu : ${fmt(s.overdueAmount)}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Dont Échu / En retard</div>
-            <div class="kpi-value money ${s.overdueAmount > 0 ? 'text-danger' : 'text-muted'}">${fmt(s.overdueAmount)}</div>
-            <div class="kpi-sub">${s.overdueCount} facture(s) échue(s)</div>
+            <div class="kpi-label">Dépenses liées au Client</div>
+            <div class="kpi-value money ${totalClientExpenses > 0 ? 'text-warning' : 'text-muted'}">${fmt(totalClientExpenses)}</div>
+            <div class="kpi-sub">${clientExpenses.length} charge(s) affectée(s)</div>
           </div>
         </div>
 
         <div class="tabs">
-          <button class="tab-btn ${customerSubTab === 'invoices' ? 'active' : ''}" data-csub="invoices">Factures (${s.invoices.length})</button>
-          <button class="tab-btn ${customerSubTab === 'payments' ? 'active' : ''}" data-csub="payments">Règlements (${s.payments.length})</button>
-          <button class="tab-btn ${customerSubTab === 'ledger' ? 'active' : ''}" data-csub="ledger">Relevé de Compte / Grand-Livre (${ledger.length})</button>
+          <button class="tab-btn ${customerSubTab === 'invoices' ? 'active' : ''}" data-csub="invoices">Factures (${periodInvoices.length})</button>
+          <button class="tab-btn ${customerSubTab === 'payments' ? 'active' : ''}" data-csub="payments">Règlements (${periodPayments.length})</button>
+          <button class="tab-btn ${customerSubTab === 'products' ? 'active' : ''}" data-csub="products">Produits Achetés (${boughtList.length})</button>
+          <button class="tab-btn ${customerSubTab === 'expenses' ? 'active' : ''}" data-csub="expenses">Dépenses Client (${clientExpenses.length})</button>
+          <button class="tab-btn ${customerSubTab === 'ledger' ? 'active' : ''}" data-csub="ledger">Relevé / Grand-Livre (${ledger.length})</button>
         </div>
 
         <div>${subBody}</div>
       </div>
     `;
 
-    container.querySelector('#btn-back-clients').addEventListener('click', () => { selectedCustomerId = null; render(container); });
+    const periodInfo = (custDateFrom || custDateTo) ? {
+      dateFrom: custDateFrom,
+      dateTo: custDateTo,
+      openingBalance,
+      periodDebit,
+      periodCredit,
+      closingBalance
+    } : null;
+
+    container.querySelector('#btn-back-clients').addEventListener('click', () => { selectedCustomerId = null; custDateFrom = ''; custDateTo = ''; render(container); });
     const editBtnTop = container.querySelector('#btn-edit-this-cust');
     if (editBtnTop) editBtnTop.addEventListener('click', () => openCustomerForm(c.id));
     const waBtnTop = container.querySelector('#btn-wa-this-cust');
     if (waBtnTop) waBtnTop.addEventListener('click', () => openWhatsAppStatementModal(c.id));
     const payBtnTop = container.querySelector('#btn-pay-this-cust');
     if (payBtnTop) payBtnTop.addEventListener('click', () => openPaymentModal(c.id, null));
-    container.querySelector('#btn-print-stmt-top').addEventListener('click', () => global.Gestock.Print.printCustomerStatement(c, ledger, s, state.settings));
+    const payBtnSub = container.querySelector('#btn-pay-sub');
+    if (payBtnSub) payBtnSub.addEventListener('click', () => openPaymentModal(c.id, null));
+    container.querySelector('#btn-print-stmt-top').addEventListener('click', () => global.Gestock.Print.printCustomerStatement(c, ledger, s, state.settings, periodInfo));
+
+    container.querySelector('#cd-from').addEventListener('change', (e) => { custDateFrom = e.target.value; render(container); });
+    container.querySelector('#cd-to').addEventListener('change', (e) => { custDateTo = e.target.value; render(container); });
+    container.querySelectorAll('[data-cd-p]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.cdP;
+        if (p === 'month') { custDateFrom = today.slice(0, 8) + '01'; custDateTo = today; }
+        else if (p === '30d') { custDateFrom = F.addDaysISO(today, -30); custDateTo = today; }
+        else if (p === '90d') { custDateFrom = F.addDaysISO(today, -90); custDateTo = today; }
+        else { custDateFrom = ''; custDateTo = ''; }
+        render(container);
+      });
+    });
 
     container.querySelectorAll('[data-csub]').forEach(b => b.addEventListener('click', () => { customerSubTab = b.dataset.csub; render(container); }));
     container.querySelectorAll('[data-d-inv]').forEach(tr => tr.addEventListener('click', () => openInvoiceDetailModal(tr.dataset.dInv)));
+    container.querySelectorAll('[data-d-inv-open]').forEach(btn => btn.addEventListener('click', () => openInvoiceDetailModal(btn.dataset.dInvOpen)));
     container.querySelectorAll('[data-d-inv-print]').forEach(btn => btn.addEventListener('click', () => {
       const inv = s.invoices.find(i => i.id === btn.dataset.dInvPrint);
       if (inv) global.Gestock.Print.printInvoiceA4(inv, c, state.settings);
+    }));
+    container.querySelectorAll('[data-d-inv-bl]').forEach(btn => btn.addEventListener('click', () => {
+      const inv = s.invoices.find(i => i.id === btn.dataset.dInvBl);
+      if (inv) global.Gestock.Print.printDeliveryNoteA4(inv, c, state.settings);
     }));
     container.querySelectorAll('[data-d-inv-pay]').forEach(btn => btn.addEventListener('click', () => openPaymentModal(c.id, btn.dataset.dInvPay)));
     container.querySelectorAll('[data-d-pay-edit]').forEach(btn => btn.addEventListener('click', () => openEditPaymentModal(btn.dataset.dPayEdit)));
@@ -610,8 +873,19 @@
       if (pay) global.Gestock.Print.printPaymentReceipt(pay, c, state.settings);
     }));
 
+    const newExpBtn = container.querySelector('#btn-cust-new-exp');
+    if (newExpBtn) newExpBtn.addEventListener('click', () => {
+      if (global.Gestock.Modules.Expenses && global.Gestock.Modules.Expenses.openExpenseModal) {
+        global.Gestock.Modules.Expenses.openExpenseModal(null, { type: 'client', customerId: c.id });
+      }
+    });
+    container.querySelectorAll('[data-d-exp-edit]').forEach(btn => btn.addEventListener('click', () => {
+      const exp = (Store.getState().expenses || []).find(x => x.id === btn.dataset.dExpEdit);
+      if (exp && global.Gestock.Modules.Expenses) global.Gestock.Modules.Expenses.openExpenseModal(exp);
+    }));
+
     const ps = container.querySelector('#btn-print-statement');
-    if (ps) ps.addEventListener('click', () => global.Gestock.Print.printCustomerStatement(c, ledger, s, state.settings));
+    if (ps) ps.addEventListener('click', () => global.Gestock.Print.printCustomerStatement(c, ledger, s, state.settings, periodInfo));
     const elcsv = container.querySelector('#btn-export-ledger-csv');
     if (elcsv) elcsv.addEventListener('click', () => {
       global.Gestock.CsvExport.downloadCSV(
@@ -678,10 +952,11 @@
           <div class="card-header"><div class="card-title">Règlements imputés sur cette facture (${linkedPayments.length})</div></div>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th>Reçu</th><th>Date</th><th>Mode</th><th>Réf.</th><th class="text-right">Montant imputé</th></tr></thead>
+              <thead><tr><th>Reçu</th><th>Date</th><th>Mode</th><th>Réf.</th><th class="text-right">Montant imputé</th><th class="text-right">Actions</th></tr></thead>
               <tbody>
-                ${linkedPayments.length === 0 ? '<tr><td colspan="5" class="text-center text-muted">Aucun règlement encore imputé sur cette facture.</td></tr>' : linkedPayments.map(p => {
+                ${linkedPayments.length === 0 ? '<tr><td colspan="6" class="text-center text-muted">Aucun règlement encore imputé sur cette facture.</td></tr>' : linkedPayments.map(p => {
                   const alloc = p.allocations.find(a => a.invoiceId === inv.id);
+                  const canEditPay = Store.hasPermission('customers:payment') || Store.hasPermission('customers:edit');
                   return `
                     <tr>
                       <td class="mono font-semibold">${F.esc(p.receiptNumber)}</td>
@@ -689,6 +964,10 @@
                       <td>${F.esc(p.methodLabel)}</td>
                       <td class="mono text-muted">${F.esc(p.reference || '—')}</td>
                       <td class="text-right money font-bold text-success">${fmt(alloc ? alloc.amount : p.amount)}</td>
+                      <td class="text-right" style="white-space:nowrap;">
+                        ${canEditPay ? `<button type="button" class="btn btn-secondary btn-sm" data-invd-edit-pay="${F.esc(p.id)}">Modifier</button>` : ''}
+                        <button type="button" class="btn btn-soft-primary btn-sm" data-invd-print-pay="${F.esc(p.id)}">Reçu</button>
+                      </td>
                     </tr>
                   `;
                 }).join('')}
@@ -707,7 +986,8 @@
         <button class="btn btn-secondary" id="invd-close">Fermer</button>
         <button class="btn btn-soft-danger" id="invd-credit-note">Émettre un Avoir</button>
         <button class="btn btn-secondary" id="invd-ticket">Ticket 80mm</button>
-        <button class="btn btn-soft-primary" id="invd-a4">Imprimer Facture A4</button>
+        <button class="btn btn-secondary" id="invd-bl">Bon Livraison A4</button>
+        <button class="btn btn-soft-primary" id="invd-a4">Facture A4</button>
         ${inv.balanceDue > 0 ? '<button class="btn btn-success" id="invd-pay">Enregistrer un règlement</button>' : ''}
       `,
       onMount(modalEl) {
@@ -717,9 +997,19 @@
           global.Gestock.Modules.Returns.openCreditNoteModal(inv.id);
         });
         modalEl.querySelector('#invd-ticket').addEventListener('click', () => global.Gestock.Print.printTicket80mm(inv, state.settings));
+        modalEl.querySelector('#invd-bl').addEventListener('click', () => global.Gestock.Print.printDeliveryNoteA4(inv, customer, state.settings));
         modalEl.querySelector('#invd-a4').addEventListener('click', () => global.Gestock.Print.printInvoiceA4(inv, customer, state.settings));
         const payBtn = modalEl.querySelector('#invd-pay');
         if (payBtn) payBtn.addEventListener('click', () => openPaymentModal(inv.customerId, inv.id));
+        modalEl.querySelectorAll('[data-invd-edit-pay]').forEach(btn => {
+          btn.addEventListener('click', () => openEditPaymentModal(btn.dataset.invdEditPay));
+        });
+        modalEl.querySelectorAll('[data-invd-print-pay]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const p = state.payments.find(x => x.id === btn.dataset.invdPrintPay);
+            if (p) global.Gestock.Print.printPaymentReceipt(p, customer, state.settings);
+          });
+        });
       }
     });
   }

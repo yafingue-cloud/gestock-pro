@@ -496,6 +496,14 @@
       body,
       footer: `<button type="button" class="btn btn-secondary" id="mg-cancel">Annuler</button><button type="submit" form="merge-form" class="btn" style="background:var(--purple);color:#fff;">Exécuter la fusion</button>`,
       onMount(modalEl) {
+        const targetSel = modalEl.querySelector('select[name="targetId"]');
+        if (targetSel) {
+          global.Gestock.App.enhanceProductSelect(targetSel, {
+            products: prods,
+            priceMode: 'sale',
+            placeholder: 'Rechercher le produit cible...'
+          });
+        }
         modalEl.querySelector('#mg-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
         modalEl.querySelector('#merge-form').addEventListener('submit', (e) => {
           e.preventDefault();

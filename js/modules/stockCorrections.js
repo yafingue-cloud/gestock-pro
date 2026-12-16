@@ -238,12 +238,20 @@
       render(container);
     });
 
-    container.querySelectorAll('.cor-prod').forEach(sel => sel.addEventListener('change', () => {
-      const i = Number(sel.dataset.idx);
-      const p = state.products.find(x => x.id === sel.value);
-      if (p) { formDraft.lines[i].productId = p.id; formDraft.lines[i].unitCostHT = p.cump || p.purchasePriceHT || 0; }
-      render(container);
-    }));
+    container.querySelectorAll('.cor-prod').forEach(sel => {
+      global.Gestock.App.enhanceProductSelect(sel, {
+        products: activeProducts,
+        priceMode: 'cost',
+        compact: true,
+        placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+      });
+      sel.addEventListener('change', () => {
+        const i = Number(sel.dataset.idx);
+        const p = state.products.find(x => x.id === sel.value);
+        if (p) { formDraft.lines[i].productId = p.id; formDraft.lines[i].unitCostHT = p.cump || p.purchasePriceHT || 0; }
+        render(container);
+      });
+    });
     container.querySelectorAll('.cor-line-dir').forEach(sel => sel.addEventListener('change', () => {
       formDraft.lines[Number(sel.dataset.idx)].direction = sel.value;
       render(container);

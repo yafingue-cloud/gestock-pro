@@ -1439,12 +1439,21 @@
     let totalTTC = 0;
     const preparedItems = items.map((line) => {
       const prod = state.products.find(p => p.id === line.productId);
+      const rate = Number(line.vatRate != null ? line.vatRate : prod.vatRate);
+      const hasCustomTTC = line.unitPriceTTC != null && line.unitPriceTTC !== '' && !isNaN(Number(line.unitPriceTTC));
+      const effUnitHT = hasCustomTTC
+        ? V.htFromTtc(Number(line.unitPriceTTC), rate, 2)
+        : Number(line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT);
+      const effUnitTTC = hasCustomTTC
+        ? Math.max(0, V.roundMoney(Number(line.unitPriceTTC), dec))
+        : (line.unitPriceHT != null ? V.ttcFromHt(effUnitHT, rate, dec) : Number(prod.salePriceTTC || V.ttcFromHt(effUnitHT, rate, dec)));
       const calc = V.computeLineAmounts(
-        line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT,
+        effUnitHT,
         line.qty,
         line.discountPct || 0,
-        line.vatRate != null ? line.vatRate : prod.vatRate,
-        dec
+        rate,
+        dec,
+        hasCustomTTC ? effUnitTTC : null
       );
       totalHT += calc.netHT;
       totalVAT += calc.vatAmount;
@@ -1453,10 +1462,12 @@
         productId: prod.id,
         sku: prod.sku,
         name: prod.name,
+        unit: prod.unit || 'PCE',
         qty: Number(line.qty),
-        unitPriceHT: Number(line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT),
+        unitPriceHT: effUnitHT,
+        unitPriceTTC: effUnitTTC,
         discountPct: Number(line.discountPct || 0),
-        vatRate: Number(line.vatRate != null ? line.vatRate : prod.vatRate),
+        vatRate: rate,
         netHT: calc.netHT,
         vatAmount: calc.vatAmount,
         totalTTC: calc.totalTTC,
@@ -1672,12 +1683,21 @@
     const preparedItems = items.map((line) => {
       const prod = state.products.find(p => p.id === line.productId);
       if (!prod) throw new Error('Produit introuvable.');
+      const rate = Number(line.vatRate != null ? line.vatRate : prod.vatRate);
+      const hasCustomTTC = line.unitPriceTTC != null && line.unitPriceTTC !== '' && !isNaN(Number(line.unitPriceTTC));
+      const effUnitHT = hasCustomTTC
+        ? V.htFromTtc(Number(line.unitPriceTTC), rate, 2)
+        : Number(line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT);
+      const effUnitTTC = hasCustomTTC
+        ? Math.max(0, V.roundMoney(Number(line.unitPriceTTC), dec))
+        : (line.unitPriceHT != null ? V.ttcFromHt(effUnitHT, rate, dec) : Number(prod.salePriceTTC || V.ttcFromHt(effUnitHT, rate, dec)));
       const calc = V.computeLineAmounts(
-        line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT,
+        effUnitHT,
         line.qty,
         line.discountPct || 0,
-        line.vatRate != null ? line.vatRate : prod.vatRate,
-        dec
+        rate,
+        dec,
+        hasCustomTTC ? effUnitTTC : null
       );
       totalHT += calc.netHT;
       totalVAT += calc.vatAmount;
@@ -1686,10 +1706,12 @@
         productId: prod.id,
         sku: prod.sku,
         name: prod.name,
+        unit: prod.unit || 'PCE',
         qty: Number(line.qty),
-        unitPriceHT: Number(line.unitPriceHT != null ? line.unitPriceHT : prod.salePriceHT),
+        unitPriceHT: effUnitHT,
+        unitPriceTTC: effUnitTTC,
         discountPct: Number(line.discountPct || 0),
-        vatRate: Number(line.vatRate != null ? line.vatRate : prod.vatRate),
+        vatRate: rate,
         netHT: calc.netHT,
         vatAmount: calc.vatAmount,
         totalTTC: calc.totalTTC,
@@ -2198,9 +2220,15 @@
       if (!p) throw new Error('Produit introuvable dans la proforma.');
       const qty = Math.max(0.01, Number(raw.qty || 0));
       const disc = Math.min(state.settings.pos.maxDiscountPercent || 25, Math.max(0, Number(raw.discountPct || 0)));
-      const unitHT = raw.unitPriceHT != null && Number(raw.unitPriceHT) >= 0 ? Number(raw.unitPriceHT) : p.salePriceHT;
       const vatRate = p.vatRate;
-      const calc = V.computeLineAmounts(unitHT, qty, disc, vatRate, dec);
+      const hasCustomTTC = raw.unitPriceTTC != null && raw.unitPriceTTC !== '' && !isNaN(Number(raw.unitPriceTTC));
+      const unitTTC = hasCustomTTC
+        ? Math.max(0, V.roundMoney(Number(raw.unitPriceTTC), dec))
+        : (raw.unitPriceHT != null && Number(raw.unitPriceHT) >= 0 ? V.ttcFromHt(Number(raw.unitPriceHT), vatRate, dec) : Number(p.salePriceTTC || V.ttcFromHt(p.salePriceHT, vatRate, dec)));
+      const unitHT = hasCustomTTC
+        ? V.htFromTtc(unitTTC, vatRate, 2)
+        : (raw.unitPriceHT != null && Number(raw.unitPriceHT) >= 0 ? Number(raw.unitPriceHT) : p.salePriceHT);
+      const calc = V.computeLineAmounts(unitHT, qty, disc, vatRate, dec, hasCustomTTC ? unitTTC : null);
 
       totalHT += calc.netHT;
       totalVAT += calc.vatAmount;
@@ -2213,7 +2241,7 @@
         unit: p.unit,
         qty,
         unitPriceHT: unitHT,
-        unitPriceTTC: V.ttcFromHt(unitHT, vatRate, dec),
+        unitPriceTTC: unitTTC,
         discountPct: disc,
         vatRate,
         netHT: calc.netHT,
@@ -2327,7 +2355,13 @@
     const { invoice } = createSale({
       customerId: finalCustomerId,
       saleType: finalType,
-      items: prf.items.map(l => ({ productId: l.productId, qty: l.qty, discountPct: l.discountPct || 0 })),
+      items: prf.items.map(l => ({
+        productId: l.productId,
+        qty: l.qty,
+        discountPct: l.discountPct || 0,
+        unitPriceHT: l.unitPriceHT,
+        unitPriceTTC: l.unitPriceTTC
+      })),
       paymentSplits: Array.isArray(paymentSplits) ? paymentSplits : [],
       docType: finalType === 'credit' ? 'invoice' : 'ticket',
       notes: combinedNotes
@@ -2352,12 +2386,12 @@
 
   /* ===================== DÉPENSES & CHARGES (ACHATS & GÉNÉRALES) ===================== */
 
-  function saveExpense({ id, date, type, category, accountCode, label, amount, method, reference, supplierId, linkedDocType, linkedDocId, beneficiary, notes }) {
+  function saveExpense({ id, date, type, category, accountCode, label, amount, method, reference, supplierId, customerId, linkedDocType, linkedDocId, beneficiary, notes }) {
     const V = global.Gestock.Valuation;
     const F = global.Gestock.Format;
     const dec = state.settings.finance.decimals;
 
-    const expType = type === 'purchase' ? 'purchase' : 'general';
+    const expType = type === 'purchase' ? 'purchase' : (type === 'client' ? 'client' : 'general');
     const cleanLabel = String(label || '').trim();
     if (!cleanLabel) throw new Error('Le libellé de la dépense est obligatoire.');
     const expAmount = V.roundMoney(Number(amount || 0), dec);
@@ -2365,6 +2399,11 @@
 
     const pmObj = state.settings.pos.paymentMethods.find(m => m.id === method) || state.settings.pos.paymentMethods[0];
     let sup = supplierId ? (state.suppliers || []).find(s => s.id === supplierId) : null;
+    const cust = customerId ? (state.customers || []).find(c => c.id === customerId && !c.isWalkIn) : null;
+    if (expType === 'client' && !cust) {
+      throw new Error('Veuillez sélectionner le client concerné par cette dépense.');
+    }
+
     let linkedNum = '';
     if (expType === 'purchase' && linkedDocId) {
       if (linkedDocType === 'po') {
@@ -2382,14 +2421,18 @@
       }
     }
 
+    const typeLabel = expType === 'purchase' ? 'Achat' : (expType === 'client' ? 'Client' : 'Générale');
+    const defaultCat = expType === 'purchase' ? 'Frais accessoires sur achat' : (expType === 'client' ? 'Frais liés au client' : 'Frais généraux');
+    const defaultAcc = expType === 'purchase' ? '611' : (expType === 'client' ? '612' : '622');
+
     state.expenses = state.expenses || [];
     const existing = id ? state.expenses.find(e => e.id === id) : null;
     if (existing) {
       Object.assign(existing, {
         date: date || existing.date,
         type: expType,
-        category: String(category || (expType === 'purchase' ? 'Frais accessoires sur achat' : 'Frais généraux')).trim(),
-        accountCode: String(accountCode || (expType === 'purchase' ? '611' : '622')).trim(),
+        category: String(category || defaultCat).trim(),
+        accountCode: String(accountCode || defaultAcc).trim(),
         label: cleanLabel,
         amount: expAmount,
         method: pmObj ? pmObj.id : 'cash',
@@ -2397,6 +2440,9 @@
         reference: String(reference || '').trim(),
         supplierId: expType === 'purchase' && sup ? sup.id : '',
         supplierName: expType === 'purchase' && sup ? sup.name : '',
+        customerId: cust ? cust.id : '',
+        customerName: cust ? cust.name : '',
+        customerCode: cust ? cust.code : '',
         linkedDocType: expType === 'purchase' ? (linkedDocType || '') : '',
         linkedDocId: expType === 'purchase' ? (linkedDocId || '') : '',
         linkedDocNumber: expType === 'purchase' ? linkedNum : '',
@@ -2405,7 +2451,7 @@
         updatedAt: new Date().toISOString(),
         updatedBy: getCurrentUser().name
       });
-      logAudit('EXPENSE_UPDATED', `Modification dépense ${existing.number} (${existing.type === 'purchase' ? 'Achat' : 'Générale'}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
+      logAudit('EXPENSE_UPDATED', `Modification dépense ${existing.number} (${typeLabel}${cust ? ' · ' + cust.name : ''}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
       notify('expense:updated');
       return existing;
     }
@@ -2416,8 +2462,8 @@
       date: date || F.todayISO(),
       timestamp: new Date().toISOString(),
       type: expType,
-      category: String(category || (expType === 'purchase' ? 'Frais accessoires sur achat' : 'Frais généraux')).trim(),
-      accountCode: String(accountCode || (expType === 'purchase' ? '611' : '622')).trim(),
+      category: String(category || defaultCat).trim(),
+      accountCode: String(accountCode || defaultAcc).trim(),
       label: cleanLabel,
       amount: expAmount,
       method: pmObj ? pmObj.id : 'cash',
@@ -2425,6 +2471,9 @@
       reference: String(reference || '').trim(),
       supplierId: expType === 'purchase' && sup ? sup.id : '',
       supplierName: expType === 'purchase' && sup ? sup.name : '',
+      customerId: cust ? cust.id : '',
+      customerName: cust ? cust.name : '',
+      customerCode: cust ? cust.code : '',
       linkedDocType: expType === 'purchase' ? (linkedDocType || '') : '',
       linkedDocId: expType === 'purchase' ? (linkedDocId || '') : '',
       linkedDocNumber: expType === 'purchase' ? linkedNum : '',
@@ -2435,7 +2484,7 @@
     };
 
     state.expenses.unshift(expense);
-    logAudit('EXPENSE_CREATED', `Enregistrement dépense ${expense.number} (${expType === 'purchase' ? 'Achat' : 'Générale'}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
+    logAudit('EXPENSE_CREATED', `Enregistrement dépense ${expense.number} (${typeLabel}${cust ? ' · ' + cust.name : ''}) : ${cleanLabel} — ${F.formatMoney(expAmount, state.settings)}`);
     global.Gestock.EventBus.emit('expense:created', { expense });
     notify('expense:created');
     return expense;

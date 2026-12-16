@@ -296,7 +296,15 @@
       if (activeProducts.length > 0) transferDraft.lines.push({ productId: activeProducts[0].id, qty: 1 });
       render(container);
     });
-    container.querySelectorAll('.trf-prod').forEach(sel => sel.addEventListener('change', () => { transferDraft.lines[Number(sel.dataset.idx)].productId = sel.value; render(container); }));
+    container.querySelectorAll('.trf-prod').forEach(sel => {
+      global.Gestock.App.enhanceProductSelect(sel, {
+        products: activeProducts,
+        priceMode: 'cost',
+        compact: true,
+        placeholder: 'Rechercher un produit (nom, SKU)...'
+      });
+      sel.addEventListener('change', () => { transferDraft.lines[Number(sel.dataset.idx)].productId = sel.value; render(container); });
+    });
     container.querySelectorAll('.trf-qty').forEach(inp => inp.addEventListener('change', () => { transferDraft.lines[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value || 1)); render(container); }));
     container.querySelectorAll('.trf-rm').forEach(btn => btn.addEventListener('click', () => { transferDraft.lines.splice(Number(btn.dataset.idx), 1); render(container); }));
 
@@ -400,6 +408,13 @@
       onMount(modalEl) {
         const prodSel = modalEl.querySelector('#mvt-prod');
         const costInp = modalEl.querySelector('#mvt-cost');
+        if (prodSel) {
+          global.Gestock.App.enhanceProductSelect(prodSel, {
+            products: activeProducts,
+            priceMode: isIn ? 'cost' : 'sale',
+            placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+          });
+        }
         if (prodSel && costInp) {
           prodSel.addEventListener('change', () => { costInp.value = prodSel.options[prodSel.selectedIndex].dataset.cost || 0; });
         }

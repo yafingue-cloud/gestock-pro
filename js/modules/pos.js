@@ -59,11 +59,13 @@
     const detailed = posState.cart.map((c) => {
       const p = state.products.find(x => x.id === c.productId);
       if (!p) return null;
-      const calc = V.computeLineAmounts(p.salePriceHT, c.qty, c.discountPct, p.vatRate, dec);
+      const uTTC = (c.unitPriceTTC != null && !isNaN(Number(c.unitPriceTTC))) ? Math.max(0, Number(c.unitPriceTTC)) : Number(p.salePriceTTC || 0);
+      const uHT = V.htFromTtc(uTTC, p.vatRate, 2);
+      const calc = V.computeLineAmounts(uHT, c.qty, c.discountPct, p.vatRate, dec, uTTC);
       totalHT += calc.netHT;
       totalVAT += calc.vatAmount;
       totalTTC += calc.totalTTC;
-      return { ...c, product: p, ...calc };
+      return { ...c, product: p, unitPriceTTC: uTTC, unitPriceHT: uHT, ...calc };
     }).filter(Boolean);
 
     return {
@@ -392,38 +394,47 @@
             <div style="font-size:12.5px;">Saisissez un nom dans la recherche assistée, scannez ou touchez un produit.</div>
             <button type="button" class="btn btn-soft-primary btn-sm pos-mob-back-btn" id="pos-empty-go-cat" style="margin-top:4px;">+ Parcourir les produits</button>
           </div>
-        ` : totals.lines.map(l => `
+        ` : totals.lines.map(l => {
+          const isCustomPrice = Math.round(Number(l.unitPriceTTC)) !== Math.round(Number(l.product.salePriceTTC));
+          return `
           <div class="cart-item">
             <div class="row-between" style="align-items:flex-start;">
               <div style="min-width:0;flex:1;">
                 <div class="font-semibold truncate" style="font-size:13px;">${F.esc(l.product.name)}</div>
-                <div class="text-muted" style="font-size:11px;">${fmt(l.product.salePriceTTC)} / ${F.esc(l.product.unit)} · TVA ${l.product.vatRate}%</div>
+                <div class="text-muted" style="font-size:11px;">
+                  ${isCustomPrice ? `<span style="color:var(--primary);font-weight:600;">Prix modifié</span> (cat. ${fmt(l.product.salePriceTTC)})` : `Tarif ${fmt(l.product.salePriceTTC)} / ${F.esc(l.product.unit)}`} · TVA ${l.product.vatRate}%
+                </div>
               </div>
               <button type="button" class="btn-icon text-danger" data-rm-line="${F.esc(l.productId)}" title="Retirer">×</button>
             </div>
-            <div class="row-between">
-              <div class="row" style="gap:6px;">
+            <div class="row-between" style="flex-wrap:wrap;gap:6px;">
+              <div class="row" style="gap:5px;flex-wrap:wrap;">
                 <div class="qty-stepper">
                   <button type="button" data-dec="${F.esc(l.productId)}">−</button>
                   <input type="number" min="1" value="${l.qty}" data-qty-input="${F.esc(l.productId)}" />
                   <button type="button" data-inc="${F.esc(l.productId)}">+</button>
                 </div>
-                ${canDiscount ? `<input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" value="${l.discountPct || ''}" placeholder="Rem%" title="Remise ligne (%)" data-disc-input="${F.esc(l.productId)}" class="input" style="width:56px;padding:4px 6px;font-size:11.5px;min-height:32px;" />` : ''}
+                <div style="display:inline-flex;align-items:center;gap:3px;" title="Prix de vente unitaire TTC (modifiable)">
+                  <span class="text-muted" style="font-size:10.5px;">PU</span>
+                  <input type="text" inputmode="numeric" value="${l.unitPriceTTC}" data-price-input="${F.esc(l.productId)}" class="input num font-semibold" style="width:86px;padding:4px 6px;font-size:12px;min-height:30px;text-align:right;${isCustomPrice ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}" autocomplete="off" />
+                </div>
+                ${canDiscount ? `<input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" value="${l.discountPct || ''}" placeholder="Rem%" title="Remise ligne (%)" data-disc-input="${F.esc(l.productId)}" class="input" style="width:52px;padding:4px 5px;font-size:11.5px;min-height:30px;" />` : ''}
               </div>
-              <div class="font-bold money" style="font-size:13.5px;">${fmt(l.totalTTC)}</div>
+              <div class="font-bold money" style="font-size:13.5px;" data-line-total="${F.esc(l.productId)}">${fmt(l.totalTTC)}</div>
             </div>
           </div>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
 
       <!-- Totaux & Règlement Multi-Modes -->
       <div style="padding:11px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:8px;">
         <div class="stack-sm" style="gap:2px;font-size:12px;">
-          <div class="row-between"><span class="text-muted">Total Hors Taxes</span><span class="money">${fmt(totals.totalHT)}</span></div>
-          <div class="row-between"><span class="text-muted">TVA</span><span class="money">${fmt(totals.totalVAT)}</span></div>
+          <div class="row-between"><span class="text-muted">Total Hors Taxes</span><span class="money" id="pos-tot-ht">${fmt(totals.totalHT)}</span></div>
+          <div class="row-between"><span class="text-muted">TVA</span><span class="money" id="pos-tot-vat">${fmt(totals.totalVAT)}</span></div>
           <div class="row-between" style="font-size:16.5px;font-weight:800;padding-top:4px;border-top:1px solid var(--border);">
             <span>TOTAL TTC</span>
-            <span class="money text-primary">${fmt(totals.totalTTC)}</span>
+            <span class="money text-primary" id="pos-tot-ttc">${fmt(totals.totalTTC)}</span>
           </div>
         </div>
 
@@ -506,6 +517,42 @@
     });
     cartHost.querySelectorAll('[data-qty-input]').forEach(inp => {
       inp.addEventListener('change', () => updateQty(inp.dataset.qtyInput, inp.value));
+    });
+    cartHost.querySelectorAll('[data-price-input]').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        const pid = inp.dataset.priceInput;
+        const clean = e.target.value.replace(/[^\d.,]/g, '').replace(',', '.');
+        const num = Number(clean);
+        if (clean !== '' && !isNaN(num)) {
+          const line = posState.cart.find(c => c.productId === pid);
+          if (line) {
+            line.unitPriceTTC = Math.max(0, num);
+            const t = computeCartTotals();
+            const dLine = t.lines.find(x => x.productId === pid);
+            const ltEl = cartHost.querySelector(`[data-line-total="${pid}"]`);
+            if (ltEl && dLine) ltEl.textContent = fmt(dLine.totalTTC);
+            const htEl = cartHost.querySelector('#pos-tot-ht');
+            const vatEl = cartHost.querySelector('#pos-tot-vat');
+            const ttcEl = cartHost.querySelector('#pos-tot-ttc');
+            if (htEl) htEl.textContent = fmt(t.totalHT);
+            if (vatEl) vatEl.textContent = fmt(t.totalVAT);
+            if (ttcEl) ttcEl.textContent = fmt(t.totalTTC);
+            updatePaymentSummaryDOM(activeContainer, t, global.Gestock.Store.getState());
+          }
+        }
+      });
+      inp.addEventListener('change', () => {
+        const pid = inp.dataset.priceInput;
+        const clean = String(inp.value || '').replace(/[^\d.,]/g, '').replace(',', '.');
+        const line = posState.cart.find(c => c.productId === pid);
+        if (line) {
+          const prod = state.products.find(x => x.id === pid);
+          const fallback = prod ? Number(prod.salePriceTTC || 0) : 0;
+          line.unitPriceTTC = (clean !== '' && !isNaN(Number(clean))) ? Math.max(0, Number(clean)) : fallback;
+        }
+        refreshCartPanel();
+        refreshMobileBarAndTabs();
+      });
     });
     cartHost.querySelectorAll('[data-disc-input]').forEach(inp => {
       inp.addEventListener('change', () => updateDiscount(inp.dataset.discInput, inp.value));
@@ -607,7 +654,7 @@
     }
 
     if (existing) existing.qty = nextQty;
-    else posState.cart.push({ productId: p.id, qty: 1, discountPct: 0 });
+    else posState.cart.push({ productId: p.id, qty: 1, discountPct: 0, unitPriceTTC: Number(p.salePriceTTC || 0) });
 
     // Mise à jour chirurgicale SANS re-rendre toute la caisse !
     refreshCardBadgesInPlace();
@@ -875,7 +922,12 @@
       const { invoice } = Store.createSale({
         customerId: posState.customerId,
         saleType: posState.saleType,
-        items: posState.cart.map(c => ({ productId: c.productId, qty: c.qty, discountPct: c.discountPct })),
+        items: posState.cart.map(c => ({
+          productId: c.productId,
+          qty: c.qty,
+          discountPct: c.discountPct,
+          unitPriceTTC: c.unitPriceTTC
+        })),
         paymentSplits: activeSplits,
         docType: posState.saleType === 'credit' ? 'invoice' : 'ticket',
         notes: posState.notes
@@ -930,11 +982,13 @@
         footer: `
           <button class="btn btn-secondary" id="sale-print-ticket">Ticket 80mm</button>
           <button class="btn btn-soft-primary" id="sale-print-a4">Facture A4</button>
+          <button class="btn btn-secondary" id="sale-print-bl">Bon Livraison</button>
           <button class="btn btn-primary" id="sale-done">Nouvelle vente</button>
         `,
         onMount(modalEl) {
           modalEl.querySelector('#sale-print-ticket').addEventListener('click', () => global.Gestock.Print.printTicket80mm(invoice, Store.getState().settings));
           modalEl.querySelector('#sale-print-a4').addEventListener('click', () => global.Gestock.Print.printInvoiceA4(invoice, customer, Store.getState().settings));
+          modalEl.querySelector('#sale-print-bl').addEventListener('click', () => global.Gestock.Print.printDeliveryNoteA4(invoice, customer, Store.getState().settings));
           modalEl.querySelector('#sale-done').addEventListener('click', () => global.Gestock.App.closeModal());
         }
       });

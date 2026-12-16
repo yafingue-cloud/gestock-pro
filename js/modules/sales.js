@@ -135,8 +135,9 @@
                       <td class="text-right money ${inv.balanceDue > 0 ? 'text-danger font-bold' : 'text-muted'}">${fmt(inv.balanceDue)}</td>
                       <td><span class="badge ${st.badge}">${F.esc(st.label)}</span></td>
                       <td class="text-right">
-                        <div class="row" style="justify-content:flex-end;gap:4px;">
+                        <div class="row" style="justify-content:flex-end;gap:4px;flex-wrap:nowrap;">
                           <button class="btn btn-ghost btn-sm" data-s-view="${F.esc(inv.id)}">Détail</button>
+                          <button class="btn btn-secondary btn-sm" data-s-bl="${F.esc(inv.id)}" title="Imprimer le Bon de Livraison A4">BL</button>
                           ${canEdit ? `<button class="btn btn-soft-primary btn-sm" data-s-edit="${F.esc(inv.id)}">Modifier</button>` : ''}
                           ${canDelete ? `<button class="btn btn-soft-danger btn-sm" data-s-del="${F.esc(inv.id)}">Supprimer</button>` : ''}
                         </div>
@@ -170,6 +171,13 @@
 
     container.querySelectorAll('[data-s-view]').forEach(b => b.addEventListener('click', () => {
       global.Gestock.Modules.Customers.openInvoiceDetailModal(b.dataset.sView);
+    }));
+
+    container.querySelectorAll('[data-s-bl]').forEach(b => b.addEventListener('click', () => {
+      const inv = state.invoices.find(i => i.id === b.dataset.sBl);
+      if (!inv) return;
+      const cust = state.customers.find(c => c.id === inv.customerId);
+      global.Gestock.Print.printDeliveryNoteA4(inv, cust, state.settings);
     }));
 
     container.querySelectorAll('[data-s-edit]').forEach(b => b.addEventListener('click', () => {
@@ -214,19 +222,24 @@
       customerId: inv.customerId,
       saleType: inv.saleType,
       notes: inv.notes || '',
-      items: inv.items.map(it => ({
-        productId: it.productId,
-        qty: it.qty,
-        unitPriceHT: it.unitPriceHT,
-        discountPct: it.discountPct || 0,
-        vatRate: it.vatRate
-      }))
+      items: inv.items.map(it => {
+        const uTTC = it.unitPriceTTC != null ? Number(it.unitPriceTTC) : V.ttcFromHt(it.unitPriceHT, it.vatRate, dec);
+        return {
+          productId: it.productId,
+          qty: it.qty,
+          unitPriceHT: it.unitPriceHT,
+          unitPriceTTC: uTTC,
+          discountPct: it.discountPct || 0,
+          vatRate: it.vatRate
+        };
+      })
     };
 
     function renderEditModal() {
       let totHT = 0, totVAT = 0, totTTC = 0;
       const rowsHtml = draft.items.map((line, idx) => {
-        const calc = V.computeLineAmounts(line.unitPriceHT, line.qty, line.discountPct, line.vatRate, dec);
+        const uTTC = line.unitPriceTTC != null ? Number(line.unitPriceTTC) : V.ttcFromHt(line.unitPriceHT, line.vatRate, dec);
+        const calc = V.computeLineAmounts(V.htFromTtc(uTTC, line.vatRate, 2), line.qty, line.discountPct, line.vatRate, dec, uTTC);
         totHT += calc.netHT; totVAT += calc.vatAmount; totTTC += calc.totalTTC;
         return `
           <tr>
@@ -235,9 +248,9 @@
                 ${state.products.map(p => `<option value="${F.esc(p.id)}" ${p.id === line.productId ? 'selected' : ''}>${F.esc(p.name)} (Stock: ${p.stockQty})</option>`).join('')}
               </select>
             </td>
-            <td style="width:85px;"><input type="number" min="1" class="input num es-qty" data-idx="${idx}" value="${line.qty}" style="padding:5px 6px;" /></td>
-            <td style="width:120px;"><input type="number" min="0" step="any" class="input num es-price" data-idx="${idx}" value="${line.unitPriceHT}" style="padding:5px 6px;" /></td>
-            <td style="width:75px;"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" class="input num es-disc" data-idx="${idx}" value="${line.discountPct}" style="padding:5px 6px;" /></td>
+            <td style="width:82px;"><input type="number" min="1" class="input num es-qty" data-idx="${idx}" value="${line.qty}" style="padding:5px 6px;" /></td>
+            <td style="width:126px;"><input type="number" min="0" step="any" class="input num es-price" data-idx="${idx}" value="${uTTC}" style="padding:5px 6px;text-align:right;" /></td>
+            <td style="width:72px;"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" class="input num es-disc" data-idx="${idx}" value="${line.discountPct}" style="padding:5px 6px;" /></td>
             <td class="text-right money font-semibold">${fmt(calc.totalTTC)}</td>
             <td class="text-right">${draft.items.length > 1 ? `<button type="button" class="btn-icon text-danger es-rm" data-idx="${idx}">×</button>` : ''}</td>
           </tr>
@@ -269,7 +282,7 @@
             </div>
             <div class="table-wrap">
               <table class="table">
-                <thead><tr><th>Produit</th><th>Qté</th><th>P.U. HT</th><th>Rem %</th><th class="text-right">Total TTC</th><th></th></tr></thead>
+                <thead><tr><th>Produit (Saisie assistée)</th><th>Qté</th><th>P.U. Vente TTC</th><th>Rem %</th><th class="text-right">Total TTC</th><th></th></tr></thead>
                 <tbody>${rowsHtml}</tbody>
               </table>
             </div>
@@ -305,20 +318,40 @@
           modalEl.querySelector('#es-notes').addEventListener('input', (e) => { draft.notes = e.target.value; });
 
           modalEl.querySelector('#es-add').addEventListener('click', () => {
-            const p = state.products[0];
+            const p = state.products.find(x => !x.dormant && x.active) || state.products[0];
             if (p) {
-              draft.items.push({ productId: p.id, qty: 1, unitPriceHT: p.salePriceHT, discountPct: 0, vatRate: p.vatRate });
+              draft.items.push({ productId: p.id, qty: 1, unitPriceHT: p.salePriceHT, unitPriceTTC: p.salePriceTTC, discountPct: 0, vatRate: p.vatRate });
               renderEditModal();
             }
           });
-          modalEl.querySelectorAll('.es-prod').forEach(sel => sel.addEventListener('change', () => {
-            const i = Number(sel.dataset.idx);
-            const p = state.products.find(x => x.id === sel.value);
-            if (p) { draft.items[i].productId = p.id; draft.items[i].unitPriceHT = p.salePriceHT; draft.items[i].vatRate = p.vatRate; }
+          modalEl.querySelectorAll('.es-prod').forEach(sel => {
+            global.Gestock.App.enhanceProductSelect(sel, {
+              products: state.products,
+              includeDormant: true,
+              priceMode: 'sale',
+              compact: true,
+              placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+            });
+            sel.addEventListener('change', () => {
+              const i = Number(sel.dataset.idx);
+              const p = state.products.find(x => x.id === sel.value);
+              if (p) {
+                draft.items[i].productId = p.id;
+                draft.items[i].unitPriceHT = p.salePriceHT;
+                draft.items[i].unitPriceTTC = p.salePriceTTC;
+                draft.items[i].vatRate = p.vatRate;
+              }
+              renderEditModal();
+            });
+          });
+          modalEl.querySelectorAll('.es-qty').forEach(inp => inp.addEventListener('change', () => { draft.items[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value)); renderEditModal(); }));
+          modalEl.querySelectorAll('.es-price').forEach(inp => inp.addEventListener('change', () => {
+            const i = Number(inp.dataset.idx);
+            const uTTC = Math.max(0, Number(inp.value || 0));
+            draft.items[i].unitPriceTTC = uTTC;
+            draft.items[i].unitPriceHT = V.htFromTtc(uTTC, draft.items[i].vatRate, 2);
             renderEditModal();
           }));
-          modalEl.querySelectorAll('.es-qty').forEach(inp => inp.addEventListener('change', () => { draft.items[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value)); renderEditModal(); }));
-          modalEl.querySelectorAll('.es-price').forEach(inp => inp.addEventListener('change', () => { draft.items[Number(inp.dataset.idx)].unitPriceHT = Math.max(0, Number(inp.value)); renderEditModal(); }));
           modalEl.querySelectorAll('.es-disc').forEach(inp => inp.addEventListener('change', () => { draft.items[Number(inp.dataset.idx)].discountPct = Math.max(0, Number(inp.value)); renderEditModal(); }));
           modalEl.querySelectorAll('.es-rm').forEach(btn => btn.addEventListener('click', () => { draft.items.splice(Number(btn.dataset.idx), 1); renderEditModal(); }));
 
