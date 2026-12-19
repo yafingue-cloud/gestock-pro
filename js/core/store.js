@@ -2599,6 +2599,157 @@
     return po;
   }
 
+  function updatePurchaseOrder(poId, { supplierId, warehouseId, date, expectedDate, items, notes, reactivate = false }) {
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+
+    const po = (state.purchaseOrders || []).find(p => p.id === poId);
+    if (!po) throw new Error('Bon de commande introuvable.');
+
+    const supplier = (state.suppliers || []).find(s => s.id === (supplierId || po.supplierId));
+    if (!supplier) throw new Error('Veuillez sélectionner un fournisseur.');
+    if (!Array.isArray(items) || items.length === 0) throw new Error('Le bon de commande doit contenir au moins un article.');
+
+    let totalHT = 0;
+    let totalVAT = 0;
+    let totalTTC = 0;
+
+    const prepared = items.map((line) => {
+      const prod = state.products.find(p => p.id === line.productId);
+      if (!prod) throw new Error('Produit introuvable.');
+      const qty = Math.max(0.01, Number(line.qty || 0));
+      const unitCostHT = Math.max(0, Number(line.unitCostHT || 0));
+      const vatRate = Math.max(0, Number(line.vatRate != null ? line.vatRate : prod.vatRate));
+      const calc = V.computeLineAmounts(unitCostHT, qty, 0, vatRate, dec);
+      totalHT += calc.netHT;
+      totalVAT += calc.vatAmount;
+      totalTTC += calc.totalTTC;
+      return {
+        productId: prod.id,
+        sku: prod.sku,
+        name: prod.name,
+        qty,
+        unitCostHT,
+        vatRate,
+        netHT: calc.netHT,
+        vatAmount: calc.vatAmount,
+        totalTTC: calc.totalTTC
+      };
+    });
+
+    const newTotalHT = V.roundMoney(totalHT, dec);
+    const newTotalVAT = V.roundMoney(totalVAT, dec);
+    const newTotalTTC = V.roundMoney(totalTTC, dec);
+    const oldTotalTTC = Number(po.totalTTC || 0);
+    const oldWh = po.warehouseId || state.settings.pos.defaultWarehouseId || 'wh_main';
+    const newWh = warehouseId || oldWh;
+    const opUser = getCurrentUser().name;
+
+    // Si le bon de commande a déjà été réceptionné, régulariser automatiquement les écarts de stock IAS 2 et la facture fournisseur
+    if (po.status === 'received') {
+      const oldMap = {};
+      (po.items || []).forEach(it => {
+        oldMap[it.productId] = (oldMap[it.productId] || 0) + Number(it.qty || 0);
+      });
+      const newMap = {};
+      const newCostMap = {};
+      prepared.forEach(it => {
+        newMap[it.productId] = (newMap[it.productId] || 0) + Number(it.qty || 0);
+        newCostMap[it.productId] = it.unitCostHT;
+      });
+
+      const allPids = new Set([...Object.keys(oldMap), ...Object.keys(newMap)]);
+      // Vérifier le stock disponible en cas de baisse de quantité
+      for (const pid of allPids) {
+        const delta = (newMap[pid] || 0) - (oldMap[pid] || 0);
+        if (delta < 0 && !state.settings.pos.allowNegativeStock) {
+          const prod = state.products.find(p => p.id === pid);
+          if (prod && prod.stockQty < Math.abs(delta)) {
+            throw new Error(`Stock insuffisant pour réduire "${prod.name}" de ${Math.abs(delta)} u. (stock actuel : ${prod.stockQty}).`);
+          }
+        }
+      }
+
+      allPids.forEach((pid) => {
+        const oldQty = oldMap[pid] || 0;
+        const newQty = newMap[pid] || 0;
+        const delta = newQty - oldQty;
+
+        // Si l'entrepôt a changé pour les quantités déjà présentes, réaffecter entre sites
+        if (oldWh !== newWh) {
+          const commonQty = Math.min(oldQty, newQty);
+          const prod = state.products.find(p => p.id === pid);
+          if (prod && commonQty > 0) {
+            prod.warehouseStock = prod.warehouseStock || {};
+            prod.warehouseStock[oldWh] = Math.max(0, Number(prod.warehouseStock[oldWh] || 0) - commonQty);
+            prod.warehouseStock[newWh] = Number(prod.warehouseStock[newWh] || 0) + commonQty;
+          }
+        }
+
+        if (delta > 0) {
+          recordStockMovement({
+            productId: pid,
+            type: 'IN',
+            qty: delta,
+            unitCostHT: newCostMap[pid],
+            reason: `Modification BCF réceptionné ${po.number} (+${delta} u.)`,
+            refDoc: po.number,
+            warehouseId: newWh,
+            user: opUser
+          });
+        } else if (delta < 0) {
+          recordStockMovement({
+            productId: pid,
+            type: 'OUT',
+            qty: Math.abs(delta),
+            reason: `Modification BCF réceptionné ${po.number} (−${Math.abs(delta)} u.)`,
+            refDoc: po.number,
+            warehouseId: oldWh,
+            user: opUser
+          });
+        }
+      });
+
+      // Synchroniser la facture fournisseur générée pour ce BCF si existante
+      const linkedSInv = (state.supplierInvoices || []).find(si => si.poNumber === po.number);
+      if (linkedSInv) {
+        linkedSInv.supplierId = supplier.id;
+        linkedSInv.supplierName = supplier.name;
+        linkedSInv.totalHT = newTotalHT;
+        linkedSInv.totalVAT = newTotalVAT;
+        linkedSInv.totalTTC = newTotalTTC;
+        linkedSInv.balanceDue = Math.max(0, V.roundMoney(newTotalTTC - Number(linkedSInv.amountPaid || 0), dec));
+        linkedSInv.status = linkedSInv.balanceDue <= 0 ? 'paid' : (Number(linkedSInv.amountPaid || 0) > 0 ? 'partial' : 'unpaid');
+      }
+    }
+
+    if (po.status === 'cancelled' && reactivate) {
+      po.status = 'sent';
+    }
+
+    po.supplierId = supplier.id;
+    po.supplierName = supplier.name;
+    po.warehouseId = newWh;
+    if (date) po.date = date;
+    po.expectedDate = expectedDate || po.expectedDate;
+    po.items = prepared;
+    po.totalHT = newTotalHT;
+    po.totalVAT = newTotalVAT;
+    po.totalTTC = newTotalTTC;
+    po.notes = (notes != null ? String(notes) : po.notes || '').trim();
+    po.updatedAt = new Date().toISOString();
+    po.updatedBy = opUser;
+
+    logAudit(
+      'PO_UPDATED',
+      `Modification bon de commande ${po.number} (${po.status}) — ${supplier.name} : ${F.formatMoney(oldTotalTTC, state.settings)} → ${F.formatMoney(newTotalTTC, state.settings)}`
+    );
+    global.Gestock.EventBus.emit('purchase_order:updated', { purchaseOrder: po });
+    notify('purchase_order:updated');
+    return po;
+  }
+
   function receivePurchaseOrder(poId, { lotPrefix = '', expiryDate = '', warehouseId = '' } = {}) {
     const F = global.Gestock.Format;
     const po = (state.purchaseOrders || []).find(p => p.id === poId);
@@ -3347,6 +3498,7 @@
     getProductStockHistory,
     saveSupplier,
     createPurchaseOrder,
+    updatePurchaseOrder,
     receivePurchaseOrder,
     cancelPurchaseOrder,
     getCashierReconciliation,

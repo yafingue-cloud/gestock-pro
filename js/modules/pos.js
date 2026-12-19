@@ -414,11 +414,11 @@
                   <input type="number" min="1" value="${l.qty}" data-qty-input="${F.esc(l.productId)}" />
                   <button type="button" data-inc="${F.esc(l.productId)}">+</button>
                 </div>
-                <div style="display:inline-flex;align-items:center;gap:3px;" title="Prix de vente unitaire TTC (modifiable)">
-                  <span class="text-muted" style="font-size:10.5px;">PU</span>
-                  <input type="text" inputmode="numeric" value="${l.unitPriceTTC}" data-price-input="${F.esc(l.productId)}" class="input num font-semibold" style="width:86px;padding:4px 6px;font-size:12px;min-height:30px;text-align:right;${isCustomPrice ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}" autocomplete="off" />
+                <div style="display:inline-flex;align-items:center;gap:4px;" title="Prix de vente unitaire TTC (modifiable)">
+                  <span class="text-muted" style="font-size:11px;font-weight:600;">PU</span>
+                  <input type="text" inputmode="numeric" value="${l.unitPriceTTC}" data-price-input="${F.esc(l.productId)}" class="input num pos-cart-price-inp" style="${isCustomPrice ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}" autocomplete="off" />
                 </div>
-                ${canDiscount ? `<input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" value="${l.discountPct || ''}" placeholder="Rem%" title="Remise ligne (%)" data-disc-input="${F.esc(l.productId)}" class="input" style="width:52px;padding:4px 5px;font-size:11.5px;min-height:30px;" />` : ''}
+                ${canDiscount ? `<input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" inputmode="decimal" value="${l.discountPct || ''}" placeholder="Rem%" title="Remise ligne (%)" data-disc-input="${F.esc(l.productId)}" class="input pos-cart-disc-inp" />` : ''}
               </div>
               <div class="font-bold money" style="font-size:13.5px;" data-line-total="${F.esc(l.productId)}">${fmt(l.totalTTC)}</div>
             </div>
@@ -772,12 +772,12 @@
         return `
           <button type="button" class="pos-ac-item ${idx === posState.acIndex ? 'active' : ''}" data-ac-pick="${F.esc(p.id)}" ${out ? 'style="opacity:0.55;"' : ''}>
             <div style="min-width:0;flex:1;">
-              <div class="font-semibold truncate" style="font-size:13px;">${highlightMatch(p.name, q)}</div>
-              <div class="text-muted mono" style="font-size:11px;">${highlightMatch(p.sku, q)} · ${F.esc(p.category)}${p.barcode ? ' · ' + highlightMatch(p.barcode, q) : ''}</div>
+              <div class="prod-picker-item-name">${highlightMatch(p.name, q)}</div>
+              <div class="prod-picker-item-meta mono truncate">${highlightMatch(p.sku, q)} · ${F.esc(p.category)}${p.barcode ? ' · ' + highlightMatch(p.barcode, q) : ''}</div>
             </div>
             <div class="text-right" style="flex-shrink:0;">
-              <div class="font-bold money text-primary" style="font-size:13px;">${fmt(p.salePriceTTC)}</div>
-              <span class="badge ${p.stockQty <= 0 ? 'badge-danger' : (p.stockQty <= p.minStock ? 'badge-warning' : 'badge-success')}" style="font-size:10px;padding:1px 6px;">Stock : ${p.stockQty}</span>
+              <div class="font-bold money text-primary" style="font-size:13.5px;">${fmt(p.salePriceTTC)}</div>
+              <span class="badge ${p.stockQty <= 0 ? 'badge-danger' : (p.stockQty <= p.minStock ? 'badge-warning' : 'badge-success')}" style="font-size:10.5px;padding:2px 7px;margin-top:2px;">Stock : ${p.stockQty}</span>
             </div>
           </button>
         `;

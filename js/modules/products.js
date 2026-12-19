@@ -807,58 +807,64 @@
 
     const formHtml = `
       <form id="product-form" class="stack-md">
-        <div class="form-grid-3">
-          <div class="form-group span-2">
-            <label class="form-label">Désignation complète du produit *</label>
-            <input type="text" class="input" name="name" value="${F.esc(p ? p.name : '')}" required />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Catégorie *</label>
-            <select class="select" name="category">
-              ${ref.categories.map(c => `<option value="${F.esc(c)}" ${p && p.category === c ? 'selected' : ''}>${F.esc(c)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Famille</label>
-            <select class="select" name="family">
-              <option value="">— Aucune —</option>
-              ${families.map(f => `<option value="${F.esc(f)}" ${p && p.family === f ? 'selected' : ''}>${F.esc(f)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Référence SKU *</label>
-            <input type="text" class="input mono" name="sku" value="${F.esc(p ? p.sku : 'PRD-' + String(state.products.length + 1).padStart(4, '0'))}" required />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Code-barres EAN-13</label>
-            <div class="row" style="gap:6px;">
-              <input type="text" class="input mono" id="pf-barcode" name="barcode" value="${F.esc(p ? p.barcode : F.generateEAN13())}" />
-              <button type="button" class="btn btn-secondary btn-sm" id="pf-gen-ean">EAN</button>
+        <!-- Section 1 : Identification -->
+        <div class="pf-section">
+          <div class="pf-section-title">1. Identification du Produit</div>
+          <div class="form-grid-3">
+            <div class="form-group span-2">
+              <label class="form-label">Désignation complète du produit *</label>
+              <input type="text" class="input" name="name" value="${F.esc(p ? p.name : '')}" placeholder="Ex : Riz Parfumé Brisé 25 kg" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Catégorie *</label>
+              <select class="select" name="category">
+                ${ref.categories.map(c => `<option value="${F.esc(c)}" ${p && p.category === c ? 'selected' : ''}>${F.esc(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Famille</label>
+              <select class="select" name="family">
+                <option value="">— Aucune —</option>
+                ${families.map(f => `<option value="${F.esc(f)}" ${p && p.family === f ? 'selected' : ''}>${F.esc(f)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Référence SKU *</label>
+              <input type="text" class="input mono" name="sku" value="${F.esc(p ? p.sku : 'PRD-' + String(state.products.length + 1).padStart(4, '0'))}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Code-barres EAN-13</label>
+              <div class="row" style="gap:8px;align-items:stretch;">
+                <input type="text" inputmode="numeric" class="input mono" id="pf-barcode" name="barcode" value="${F.esc(p ? p.barcode : F.generateEAN13())}" style="flex:1;min-width:0;" />
+                <button type="button" class="btn btn-secondary btn-sm" id="pf-gen-ean" style="flex-shrink:0;">EAN</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div style="border-top:1px solid var(--border);padding-top:12px;">
-          <div class="font-semibold" style="margin-bottom:10px;font-size:13px;color:var(--primary);">Tarification & Fiscalité (${F.esc(state.settings.finance.currencySymbol)})</div>
+        <!-- Section 2 : Tarification & Fiscalité -->
+        <div class="pf-section">
+          <div class="pf-section-title">2. Tarification &amp; Fiscalité (${F.esc(state.settings.finance.currencySymbol)})</div>
           <div class="form-grid-3">
-            <div class="form-group"><label class="form-label">Prix d'achat HT</label><input type="number" step="any" class="input num" id="pf-buy-ht" name="purchasePriceHT" value="${p ? p.purchasePriceHT : 0}" required /></div>
+            <div class="form-group"><label class="form-label">Prix d'achat HT</label><input type="number" step="any" inputmode="decimal" class="input num" id="pf-buy-ht" name="purchasePriceHT" value="${p ? p.purchasePriceHT : 0}" required /></div>
             <div class="form-group"><label class="form-label">Taux de TVA (%)</label><select class="select" id="pf-vat" name="vatRate">${state.settings.finance.vatRates.map(v => `<option value="${v.rate}" ${(p ? p.vatRate : defVat) === v.rate ? 'selected' : ''}>${F.esc(v.label)}</option>`).join('')}</select></div>
-            <div class="form-group"><label class="form-label">Prix de gros HT</label><input type="number" step="any" class="input num" name="wholesalePriceHT" value="${p ? p.wholesalePriceHT : 0}" /></div>
-            <div class="form-group"><label class="form-label">Prix de vente HT *</label><input type="number" step="any" class="input num" id="pf-sell-ht" name="salePriceHT" value="${p ? p.salePriceHT : 0}" required /></div>
-            <div class="form-group"><label class="form-label">Prix de vente TTC * (Auto)</label><input type="number" step="any" class="input num font-bold" id="pf-sell-ttc" name="salePriceTTC" value="${p ? p.salePriceTTC : 0}" required /></div>
-            <div class="form-group"><label class="form-label">Marge calculée</label><div class="input" id="pf-margin-preview" style="background:var(--bg-subtle);font-weight:600;">—</div></div>
+            <div class="form-group"><label class="form-label">Prix de gros HT</label><input type="number" step="any" inputmode="decimal" class="input num" name="wholesalePriceHT" value="${p ? p.wholesalePriceHT : 0}" /></div>
+            <div class="form-group"><label class="form-label">Prix de vente HT *</label><input type="number" step="any" inputmode="decimal" class="input num" id="pf-sell-ht" name="salePriceHT" value="${p ? p.salePriceHT : 0}" required /></div>
+            <div class="form-group"><label class="form-label">Prix de vente TTC * (Auto)</label><input type="number" step="any" inputmode="decimal" class="input num font-bold" id="pf-sell-ttc" name="salePriceTTC" value="${p ? p.salePriceTTC : 0}" required style="border-color:var(--primary);color:var(--primary);" /></div>
+            <div class="form-group"><label class="form-label">Marge calculée</label><div class="input" id="pf-margin-preview" style="background:var(--bg-subtle);font-weight:700;display:flex;align-items:center;">—</div></div>
           </div>
         </div>
 
-        <div style="border-top:1px solid var(--border);padding-top:12px;">
-          <div class="font-semibold" style="margin-bottom:10px;font-size:13px;color:var(--primary);">Stock, Emplacement Rayon & Fournisseur</div>
+        <!-- Section 3 : Stock, Emplacement & Fournisseur -->
+        <div class="pf-section">
+          <div class="pf-section-title">3. Stock, Emplacement Rayon &amp; Fournisseur</div>
           <div class="form-grid-3">
             <div class="form-group"><label class="form-label">Unité</label><select class="select" name="unit">${ref.units.map(u => `<option value="${F.esc(u.code)}" ${(p ? p.unit : 'PCE') === u.code ? 'selected' : ''}>${F.esc(u.label)}</option>`).join('')}</select></div>
-            ${!p ? `<div class="form-group"><label class="form-label">Stock initial</label><input type="number" class="input num" name="stockQty" value="0" min="0" /></div>` : `<div class="form-group"><label class="form-label">Stock actuel</label><input type="text" class="input" value="${p.stockQty} ${F.esc(p.unit)}" disabled /></div>`}
-            <div class="form-group"><label class="form-label">Seuil d'alerte (Min)</label><input type="number" class="input num" name="minStock" value="${p ? p.minStock : 10}" min="0" /></div>
-            <div class="form-group"><label class="form-label">Stock maximum</label><input type="number" class="input num" name="maxStock" value="${p ? p.maxStock : 100}" min="0" /></div>
+            ${!p ? `<div class="form-group"><label class="form-label">Stock initial</label><input type="number" inputmode="numeric" class="input num" name="stockQty" value="0" min="0" /></div>` : `<div class="form-group"><label class="form-label">Stock actuel</label><input type="text" class="input" value="${p.stockQty} ${F.esc(p.unit)}" disabled /></div>`}
+            <div class="form-group"><label class="form-label">Seuil d'alerte (Min)</label><input type="number" inputmode="numeric" class="input num" name="minStock" value="${p ? p.minStock : 10}" min="0" /></div>
+            <div class="form-group"><label class="form-label">Stock maximum</label><input type="number" inputmode="numeric" class="input num" name="maxStock" value="${p ? p.maxStock : 100}" min="0" /></div>
             <div class="form-group">
-              <label class="form-label">Emplacement Rayon (Paramètres)</label>
+              <label class="form-label">Emplacement Rayon</label>
               <select class="select" name="location">
                 <option value="">— Choisir un emplacement —</option>
                 ${locations.map(l => `<option value="${F.esc(l)}" ${p && p.location === l ? 'selected' : ''}>${F.esc(l)}</option>`).join('')}
@@ -867,13 +873,13 @@
             </div>
             <div class="form-group">
               <label class="form-label">Fournisseur principal</label>
-              <input type="text" class="input" name="supplier" value="${F.esc(p ? p.supplier : '')}" list="pf-suppliers-list" />
+              <input type="text" class="input" name="supplier" value="${F.esc(p ? p.supplier : '')}" list="pf-suppliers-list" placeholder="Nom du fournisseur" />
               <datalist id="pf-suppliers-list">${suppliers.map(s => `<option value="${F.esc(s.name)}"></option>`).join('')}</datalist>
             </div>
             <div class="form-group"><label class="form-label">Marque</label><input type="text" class="input" name="brand" value="${F.esc(p ? p.brand : '')}" /></div>
-            <div class="form-group"><label class="form-label">Poids (kg)</label><input type="number" step="0.01" class="input" name="weightKg" value="${p ? p.weightKg : 0}" /></div>
-            <div class="form-group"><label class="form-label">Dimensions</label><input type="text" class="input" name="dimensions" value="${F.esc(p ? p.dimensions : '')}" /></div>
-            <div class="form-group span-3"><label class="form-label">Description</label><textarea class="textarea" name="description">${F.esc(p ? p.description : '')}</textarea></div>
+            <div class="form-group"><label class="form-label">Poids (kg)</label><input type="number" step="0.01" inputmode="decimal" class="input" name="weightKg" value="${p ? p.weightKg : 0}" /></div>
+            <div class="form-group"><label class="form-label">Dimensions</label><input type="text" class="input" name="dimensions" value="${F.esc(p ? p.dimensions : '')}" placeholder="Ex : 40 × 30 × 20 cm" /></div>
+            <div class="form-group span-3"><label class="form-label">Description</label><textarea class="textarea" name="description" placeholder="Détails complémentaires du produit...">${F.esc(p ? p.description : '')}</textarea></div>
           </div>
         </div>
       </form>

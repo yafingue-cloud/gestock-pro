@@ -637,8 +637,14 @@
 
 .prod-picker-input {
   width: 100%;
-  padding-right: 30px !important;
+  padding-right: 32px !important;
   text-overflow: ellipsis;
+}
+
+.prod-picker-input.is-compact {
+  padding: 5px 30px 5px 8px !important;
+  font-size: 12.5px;
+  min-height: 32px;
 }
 
 .prod-picker-toggle {
@@ -646,13 +652,13 @@
   right: 4px;
   top: 50%;
   transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  color: var(--text-muted);
+  border-radius: 5px;
+  color: var(--text-secondary);
   background: transparent;
   cursor: pointer;
 }
@@ -665,12 +671,13 @@
 .prod-picker-menu {
   position: fixed;
   z-index: 9999;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  border: 1.5px solid #94a3b8;
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
-  max-height: 290px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  max-height: 300px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: none;
 }
 
@@ -680,7 +687,7 @@
 
 .prod-picker-item {
   width: 100%;
-  padding: 8px 11px;
+  padding: 9px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -688,7 +695,7 @@
   border-bottom: 1px solid var(--border);
   text-align: left;
   cursor: pointer;
-  background: var(--bg-surface);
+  background: #ffffff;
   color: var(--text-main);
 }
 
@@ -701,10 +708,68 @@
   background: var(--primary-soft);
 }
 
+.prod-picker-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.prod-picker-item-meta {
+  font-size: 11px;
+  color: #475569;
+  margin-top: 2px;
+}
+
 .prod-picker-empty {
-  padding: 12px;
-  font-size: 12.5px;
+  padding: 14px 12px;
+  font-size: 13px;
   color: var(--text-muted);
+  text-align: center;
+}
+
+/* Sections nettes pour la fiche de saisie produit */
+.pf-section {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pf-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pos-cart-price-inp {
+  width: 90px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+  min-height: 30px;
+  text-align: right;
+  font-weight: 600;
+}
+
+.pos-cart-disc-inp {
+  width: 54px;
+  padding: 4px 5px;
+  font-size: 12px;
+  min-height: 30px;
   text-align: center;
 }
 
@@ -1177,28 +1242,80 @@
   }
 }
 
-@media (max-width: 640px) {
-  /* Éviter le zoom automatique sur iOS lors de la saisie */
-  .input, .select, .textarea {
+@media (max-width: 760px) {
+  /* Saisie nette sans zoom automatique sur téléphones (Android & iPhone) */
+  .input, .select, .textarea,
+  .prod-picker-input,
+  .prod-picker-input.is-compact {
+    font-size: 16px !important;
+    line-height: 1.35;
+    min-height: 44px !important;
+    padding: 9px 12px !important;
+    color: #0f172a;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+  }
+  .prod-picker-input,
+  .prod-picker-input.is-compact {
+    padding-right: 38px !important;
+  }
+  .search-box .input {
+    padding-left: 36px !important;
+  }
+  .table .prod-picker {
+    min-width: 215px;
+  }
+  .prod-picker-toggle {
+    width: 32px;
+    height: 32px;
     font-size: 16px;
-    min-height: 42px;
-    padding: 9px 11px;
   }
-  .btn {
-    min-height: 40px;
-    padding: 8px 13px;
+  .form-label {
+    font-size: 13px;
+    font-weight: 700;
+    color: #1e293b;
   }
-  .btn-sm {
-    min-height: 34px;
-    padding: 6px 10px;
+  .pos-cart-price-inp {
+    width: 108px;
+    font-size: 15px !important;
+    min-height: 38px !important;
+    padding: 6px 8px !important;
+  }
+  .pos-cart-disc-inp {
+    width: 64px;
+    font-size: 15px !important;
+    min-height: 38px !important;
+    padding: 6px 6px !important;
+  }
+  .prod-picker-item,
+  .pos-ac-item {
+    padding: 11px 13px;
+    min-height: 54px;
+    gap: 10px;
+  }
+  .prod-picker-item-name {
+    font-size: 14.5px;
+  }
+  .prod-picker-item-meta {
     font-size: 12px;
   }
+  .btn {
+    min-height: 42px;
+    padding: 9px 14px;
+    font-size: 13.5px;
+  }
+  .btn-sm {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+  }
 
-  /* Formulaires & grilles en 1 colonne lisible */
+  /* Formulaires & grilles en 1 colonne nette et bien aérée */
   .form-grid,
   .form-grid-3 {
     grid-template-columns: 1fr;
-    gap: 11px;
+    gap: 12px;
   }
   .form-group.span-2,
   .form-group.span-3 {
@@ -1208,34 +1325,49 @@
     grid-template-columns: 1fr;
     gap: 8px;
   }
+  .pf-section {
+    padding: 12px;
+    gap: 10px;
+    background: #f8fafc;
+  }
 
-  /* Modales en tiroir plein écran bas (Bottom Sheet fluide) */
+  /* Modales en plein écran net sur téléphone (sans rognage ni flou au clavier) */
   .modal-backdrop {
     padding: 0;
     align-items: flex-end;
+    background: rgba(15, 23, 42, 0.62);
   }
   .modal,
   .modal.modal-sm,
   .modal.modal-lg,
   .modal.modal-xl {
     max-width: 100%;
-    max-height: 92dvh;
-    border-radius: 18px 18px 0 0;
+    width: 100%;
+    max-height: 95dvh;
+    border-radius: 16px 16px 0 0;
+    background: #ffffff;
+    box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.25);
   }
   .modal-header {
-    padding: 14px 16px;
+    padding: 13px 15px;
+    background: #ffffff;
   }
   .modal-title {
-    font-size: 15px;
+    font-size: 15.5px;
+    font-weight: 800;
+    color: #0f172a;
   }
   .modal-body {
-    padding: 14px 16px;
+    padding: 13px 14px 18px;
     -webkit-overflow-scrolling: touch;
+    background: #ffffff;
   }
   .modal-footer {
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 11px 14px calc(12px + env(safe-area-inset-bottom, 0px));
     flex-wrap: wrap;
     justify-content: stretch;
+    gap: 8px;
+    background: #f8fafc;
   }
   .modal-footer .btn {
     flex: 1 1 auto;

@@ -994,24 +994,31 @@
 
   function positionPickerMenu(inputEl, menu) {
     const rect = inputEl.getBoundingClientRect();
-    const vw = global.innerWidth || 1024;
-    const vh = global.innerHeight || 768;
-    const minW = Math.min(vw - 16, Math.max(rect.width, 300));
-    const left = Math.max(8, Math.min(rect.left, vw - minW - 8));
-    const spaceBelow = vh - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
+    const vv = global.visualViewport;
+    const vw = vv ? vv.width : (global.innerWidth || 1024);
+    const vh = vv ? vv.height : (global.innerHeight || 768);
+    const vTop = vv ? vv.offsetTop : 0;
+    const isMobile = vw <= 760;
 
-    menu.style.width = minW + 'px';
-    menu.style.left = left + 'px';
+    const minW = isMobile ? (vw - 20) : Math.min(vw - 16, Math.max(rect.width, 320));
+    const left = isMobile ? 10 : Math.max(8, Math.min(rect.left, vw - minW - 8));
+    const inputBottomInVp = rect.bottom - vTop;
+    const inputTopInVp = rect.top - vTop;
+    const spaceBelow = vh - inputBottomInVp - 10;
+    const spaceAbove = inputTopInVp - 10;
 
-    if (spaceBelow >= 170 || spaceBelow >= spaceAbove) {
-      menu.style.top = (rect.bottom + 4) + 'px';
+    menu.style.width = Math.round(minW) + 'px';
+    menu.style.left = Math.round(left) + 'px';
+
+    if (spaceBelow >= 150 || spaceBelow >= spaceAbove) {
+      menu.style.top = Math.round(rect.bottom + 4) + 'px';
       menu.style.bottom = 'auto';
-      menu.style.maxHeight = Math.min(290, Math.max(120, spaceBelow)) + 'px';
+      menu.style.maxHeight = Math.round(Math.min(300, Math.max(120, spaceBelow))) + 'px';
     } else {
+      const bottomDist = Math.max(8, (global.innerHeight - rect.top) + 4);
       menu.style.top = 'auto';
-      menu.style.bottom = (vh - rect.top + 4) + 'px';
-      menu.style.maxHeight = Math.min(290, Math.max(120, spaceAbove)) + 'px';
+      menu.style.bottom = Math.round(bottomDist) + 'px';
+      menu.style.maxHeight = Math.round(Math.min(300, Math.max(120, spaceAbove))) + 'px';
     }
   }
 
@@ -1056,14 +1063,11 @@
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.className = 'input prod-picker-input';
+    input.className = 'input prod-picker-input' + (compact ? ' is-compact' : '');
     input.autocomplete = 'off';
+    input.setAttribute('autocorrect', 'off');
+    input.setAttribute('spellcheck', 'false');
     input.placeholder = placeholder;
-    if (compact) {
-      input.style.padding = '5px 28px 5px 8px';
-      input.style.fontSize = '12.5px';
-      input.style.minHeight = '32px';
-    }
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
@@ -1128,12 +1132,12 @@
           return `
             <button type="button" class="prod-picker-item ${idx === acIndex ? 'active' : ''}" data-pp-idx="${idx}">
               <div style="min-width:0;flex:1;">
-                <div class="font-semibold truncate" style="font-size:12.5px;">${highlightAssistMatch(p.name, query)}</div>
-                <div class="text-muted mono truncate" style="font-size:10.5px;">${highlightAssistMatch(p.sku, query)}${p.category ? ' · ' + F.esc(p.category) : ''}${p.barcode ? ' · ' + highlightAssistMatch(p.barcode, query) : ''}</div>
+                <div class="prod-picker-item-name">${highlightAssistMatch(p.name, query)}</div>
+                <div class="prod-picker-item-meta mono truncate">${highlightAssistMatch(p.sku, query)}${p.category ? ' · ' + F.esc(p.category) : ''}${p.barcode ? ' · ' + highlightAssistMatch(p.barcode, query) : ''}</div>
               </div>
               <div class="text-right" style="flex-shrink:0;">
                 ${priceHtml}
-                <span class="badge ${stockBadgeClass}" style="font-size:10px;padding:1px 6px;">Stock : ${p.stockQty}</span>
+                <span class="badge ${stockBadgeClass}" style="font-size:10.5px;padding:2px 7px;margin-top:2px;">Stock : ${p.stockQty}</span>
               </div>
             </button>
           `;
@@ -1177,11 +1181,19 @@
       global.addEventListener('resize', onReposition);
       global.addEventListener('scroll', onReposition, true);
       document.addEventListener('mousedown', onDocMouseDown);
+      if (global.visualViewport) {
+        global.visualViewport.addEventListener('resize', onReposition);
+        global.visualViewport.addEventListener('scroll', onReposition);
+      }
       activePickerCleanup = () => {
         isOpen = false;
         global.removeEventListener('resize', onReposition);
         global.removeEventListener('scroll', onReposition, true);
         document.removeEventListener('mousedown', onDocMouseDown);
+        if (global.visualViewport) {
+          global.visualViewport.removeEventListener('resize', onReposition);
+          global.visualViewport.removeEventListener('scroll', onReposition);
+        }
       };
     }
 
