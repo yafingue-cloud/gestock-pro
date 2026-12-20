@@ -4,11 +4,14 @@
 (function (global) {
   'use strict';
 
-  let mainTab = 'clients'; // 'clients' | 'invoices' | 'payments'
+  let mainTab = 'clients'; // 'clients' | 'phone_tracker' | 'invoices' | 'payments'
   let selectedCustomerId = null;
   let customerSubTab = 'invoices'; // 'invoices' | 'payments' | 'products' | 'expenses' | 'ledger'
   let custDateFrom = '';
   let custDateTo = '';
+  let phoneDateFrom = '';
+  let phoneDateTo = '';
+  let phoneQuery = '';
   let searchQuery = '';
   let invoiceFilter = 'ALL'; // ALL | OPEN | OVERDUE | PAID
 
@@ -28,6 +31,9 @@
     const overdueTotal = aging.buckets.d1_30.amount + aging.buckets.d31_60.amount + aging.buckets.d61_90.amount + aging.buckets.d90plus.amount;
     const totalCollected = state.payments.reduce((s, p) => s + Number(p.amount || 0), 0);
     const debtorsCount = clients.filter(c => Store.getCustomerSummary(c.id).balanceDue > 0).length;
+
+    const allPhoneClients = Store.getPhoneClientsDirectory({});
+    const today = F.todayISO();
 
     let tabBody = '';
 
@@ -182,6 +188,98 @@
           </div>
         </div>
       `;
+    } else if (mainTab === 'phone_tracker') {
+      const phoneList = Store.getPhoneClientsDirectory({ dateFrom: phoneDateFrom, dateTo: phoneDateTo, query: phoneQuery });
+      const activeInPeriod = (phoneDateFrom || phoneDateTo) ? phoneList.filter(p => p.visitsCount > 0) : phoneList;
+      const totVisits = activeInPeriod.reduce((s, p) => s + p.visitsCount, 0);
+      const totCA = activeInPeriod.reduce((s, p) => s + p.totalCA_TTC, 0);
+      const totUnits = activeInPeriod.reduce((s, p) => s + p.totalUnits, 0);
+      const walkInOnlyCount = activeInPeriod.filter(p => !p.isRegistered).length;
+
+      tabBody = `
+        <div class="stack-md">
+          <div class="card card-body-tight">
+            <div class="stack-sm">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                <div class="row-wrap" style="flex:1;min-width:240px;">
+                  <div class="search-box" style="flex:1;min-width:210px;">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input type="text" class="input" id="ph-search" placeholder="Rechercher par numéro de téléphone ou nom..." value="${F.esc(phoneQuery)}" />
+                  </div>
+                  <input type="date" class="input" id="ph-from" value="${F.esc(phoneDateFrom)}" title="Date début" style="width:auto;" />
+                  <input type="date" class="input" id="ph-to" value="${F.esc(phoneDateTo)}" title="Date fin" style="width:auto;" />
+                </div>
+                <div class="row-wrap">
+                  <button class="btn btn-secondary btn-sm" id="btn-ph-csv">CSV</button>
+                  <button class="btn btn-soft-primary btn-sm" id="btn-ph-print">Imprimer A4</button>
+                </div>
+              </div>
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                <div class="pill-bar">
+                  <button type="button" class="pill ${!phoneDateFrom && !phoneDateTo ? 'active' : ''}" data-ph-p="all">Tout l'historique</button>
+                  <button type="button" class="pill" data-ph-p="month">Ce mois</button>
+                  <button type="button" class="pill" data-ph-p="30d">30 jours</button>
+                  <button type="button" class="pill" data-ph-p="90d">Trimestre (90j)</button>
+                </div>
+                <div class="text-muted" style="font-size:12px;">
+                  <strong>${activeInPeriod.length}</strong> client(s) (${walkInOnlyCount} de passage) · <strong>${totVisits}</strong> passage(s) · <strong>${totUnits}</strong> u. · CA : <strong class="money text-primary">${fmt(totCA)}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Suivi des Clients par Numéro de Téléphone (${activeInPeriod.length})</div>
+                <div class="text-muted" style="font-size:12px;">Inclut automatiquement les clients non enregistrés ayant laissé leur contact à la caisse et les clients enregistrés.</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Téléphone</th>
+                    <th>Nom du Client &amp; Statut</th>
+                    <th class="text-center">Passages</th>
+                    <th class="text-center">Produits achetés</th>
+                    <th class="text-right">Chiffre d'Affaires TTC</th>
+                    <th class="text-right">Panier Moyen</th>
+                    <th>Dernier passage</th>
+                    <th class="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${activeInPeriod.length === 0 ? '<tr><td colspan="8" class="text-center text-muted" style="padding:36px;">Aucun client trouvé pour ce numéro / cette période. Saisissez le contact client à la caisse pour alimenter ce suivi.</td></tr>' : activeInPeriod.map(p => `
+                    <tr class="clickable" data-open-phone="${F.esc(p.phoneKey)}">
+                      <td class="mono font-bold text-primary">${F.esc(p.displayPhone)}</td>
+                      <td>
+                        <div class="font-semibold">${F.esc(p.displayName)}</div>
+                        <div>${p.isRegistered ? `<span class="badge badge-success" style="font-size:10px;padding:1px 6px;">Enregistré (${F.esc(p.registeredCode)})</span>` : '<span class="badge badge-info" style="font-size:10px;padding:1px 6px;">Client de passage</span>'}</div>
+                      </td>
+                      <td class="text-center">
+                        <span class="badge badge-primary font-bold">${p.visitsCount}</span>
+                        ${(phoneDateFrom || phoneDateTo) && p.totalVisitsAllTime !== p.visitsCount ? `<div class="text-muted" style="font-size:10.5px;">Total : ${p.totalVisitsAllTime}</div>` : ''}
+                      </td>
+                      <td class="text-center">
+                        <div class="font-semibold">${p.distinctProductsCount} réf.</div>
+                        <div class="text-muted" style="font-size:11px;">${p.totalUnits} unité(s)</div>
+                      </td>
+                      <td class="text-right money font-bold text-primary">${fmt(p.totalCA_TTC)}</td>
+                      <td class="text-right money text-secondary">${fmt(p.avgBasket)}</td>
+                      <td>${p.lastVisitDate ? F.formatDate(p.lastVisitDate) : '—'}</td>
+                      <td class="text-right" data-stop-prop="1" style="white-space:nowrap;">
+                        <button class="btn btn-soft-primary btn-sm" data-open-phone-btn="${F.esc(p.phoneKey)}">Produits &amp; CA</button>
+                        ${!p.isRegistered ? `<button class="btn btn-secondary btn-sm" data-reg-phone-name="${F.esc(p.displayName)}" data-reg-phone-num="${F.esc(p.displayPhone)}">Enregistrer</button>` : ''}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
     } else if (mainTab === 'payments') {
       tabBody = `
         <div class="stack-md">
@@ -275,6 +373,7 @@
 
         <div class="tabs">
           <button class="tab-btn ${mainTab === 'clients' ? 'active' : ''}" data-ctab="clients">Comptes Clients (${clients.length})</button>
+          <button class="tab-btn ${mainTab === 'phone_tracker' ? 'active' : ''}" data-ctab="phone_tracker">Suivi par Téléphone (${allPhoneClients.length})</button>
           <button class="tab-btn ${mainTab === 'invoices' ? 'active' : ''}" data-ctab="invoices">Factures Détaillées (${state.invoices.length})</button>
           <button class="tab-btn ${mainTab === 'payments' ? 'active' : ''}" data-ctab="payments">Règlements & Balance Âgée (${state.payments.length})</button>
         </div>
@@ -291,6 +390,80 @@
     global.Gestock.App.bindLiveTableSearch(cs, container, (v) => { searchQuery = v; });
     const is = container.querySelector('#inv-search');
     global.Gestock.App.bindLiveTableSearch(is, container, (v) => { searchQuery = v; });
+
+    // Bindings onglet Suivi par Téléphone
+    const phSearch = container.querySelector('#ph-search');
+    if (phSearch) global.Gestock.App.bindLiveTableSearch(phSearch, container, (v) => { phoneQuery = v; });
+    const phFrom = container.querySelector('#ph-from');
+    if (phFrom) phFrom.addEventListener('change', (e) => { phoneDateFrom = e.target.value; render(container); });
+    const phTo = container.querySelector('#ph-to');
+    if (phTo) phTo.addEventListener('change', (e) => { phoneDateTo = e.target.value; render(container); });
+    container.querySelectorAll('[data-ph-p]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.phP;
+        if (p === 'month') { phoneDateFrom = today.slice(0, 8) + '01'; phoneDateTo = today; }
+        else if (p === '30d') { phoneDateFrom = F.addDaysISO(today, -30); phoneDateTo = today; }
+        else if (p === '90d') { phoneDateFrom = F.addDaysISO(today, -90); phoneDateTo = today; }
+        else { phoneDateFrom = ''; phoneDateTo = ''; }
+        render(container);
+      });
+    });
+    container.querySelectorAll('[data-open-phone], [data-open-phone-btn]').forEach(el => {
+      el.addEventListener('click', () => openPhoneClientModal(el.dataset.openPhone || el.dataset.openPhoneBtn, phoneDateFrom, phoneDateTo));
+    });
+    container.querySelectorAll('[data-reg-phone-num]').forEach(btn => {
+      btn.addEventListener('click', () => openCustomerForm(null, { name: btn.dataset.regPhoneName, phone: btn.dataset.regPhoneNum }));
+    });
+    const phCsv = container.querySelector('#btn-ph-csv');
+    if (phCsv) phCsv.addEventListener('click', () => {
+      const list = Store.getPhoneClientsDirectory({ dateFrom: phoneDateFrom, dateTo: phoneDateTo, query: phoneQuery });
+      global.Gestock.CsvExport.downloadCSV(
+        `suivi-clients-telephone-${F.todayISO()}.csv`,
+        ['Telephone', 'Nom', 'Statut', 'PassagesPeriode', 'PassagesTotal', 'ProduitsDistincts', 'UnitesAchetees', 'CA_TTC', 'PanierMoyen', 'DernierPassage'],
+        list.map(p => [p.displayPhone, p.displayName, p.isRegistered ? 'Enregistre' : 'Passage', p.visitsCount, p.totalVisitsAllTime, p.distinctProductsCount, p.totalUnits, p.totalCA_TTC, p.avgBasket, p.lastVisitDate])
+      );
+      global.Gestock.App.toast('Suivi clients par téléphone exporté en CSV.', 'success');
+    });
+    const phPrint = container.querySelector('#btn-ph-print');
+    if (phPrint) phPrint.addEventListener('click', () => {
+      const list = Store.getPhoneClientsDirectory({ dateFrom: phoneDateFrom, dateTo: phoneDateTo, query: phoneQuery });
+      const activeList = (phoneDateFrom || phoneDateTo) ? list.filter(x => x.visitsCount > 0) : list;
+      const totVisits = activeList.reduce((s, x) => s + x.visitsCount, 0);
+      const totCA = activeList.reduce((s, x) => s + x.totalCA_TTC, 0);
+      const pLbl = (phoneDateFrom || phoneDateTo)
+        ? `Période : ${phoneDateFrom ? F.formatDate(phoneDateFrom) : 'Début'} au ${phoneDateTo ? F.formatDate(phoneDateTo) : F.formatDate(today)}`
+        : 'Période : Tout l\'historique';
+      const html = `
+        <div class="print-doc">
+          ${global.Gestock.Print.renderCompanyHeader(state.settings, {
+            title: 'SUIVI FRÉQUENTATION & CA CLIENTS PAR TÉLÉPHONE',
+            metaHtml: `${F.esc(pLbl)}<br/><strong>${activeList.length}</strong> client(s) · <strong>${totVisits}</strong> passage(s) · CA : <strong>${fmt(totCA)}</strong>`
+          })}
+          <table class="print-table">
+            <thead><tr><th>Téléphone</th><th>Nom</th><th>Statut</th><th style="text-align:center;">Passages</th><th style="text-align:center;">Produits</th><th style="text-align:right;">CA TTC</th><th style="text-align:right;">Panier Moyen</th><th>Dernier passage</th></tr></thead>
+            <tbody>
+              ${activeList.length === 0 ? '<tr><td colspan="8" style="text-align:center;color:#64748b;">Aucune donnée.</td></tr>' : activeList.map(p => `
+                <tr>
+                  <td style="font-family:monospace;font-weight:700;">${F.esc(p.displayPhone)}</td>
+                  <td><strong>${F.esc(p.displayName)}</strong></td>
+                  <td>${p.isRegistered ? 'Enregistré' : 'Passage'}</td>
+                  <td style="text-align:center;font-weight:700;">${p.visitsCount}</td>
+                  <td style="text-align:center;">${p.distinctProductsCount} réf. (${p.totalUnits} u.)</td>
+                  <td style="text-align:right;font-weight:700;">${fmt(p.totalCA_TTC)}</td>
+                  <td style="text-align:right;">${fmt(p.avgBasket)}</td>
+                  <td>${p.lastVisitDate ? F.formatDate(p.lastVisitDate) : '—'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+            <tfoot>
+              <tr style="background:#f1f5f9;font-weight:800;"><td colspan="3">TOTAUX</td><td style="text-align:center;">${totVisits}</td><td></td><td style="text-align:right;">${fmt(totCA)}</td><td colspan="2"></td></tr>
+            </tfoot>
+          </table>
+          ${global.Gestock.Print.renderPrintFooter({ operatorName: Store.getCurrentUser().name, operationDateTime: new Date().toISOString(), settings: state.settings })}
+        </div>
+      `;
+      global.Gestock.Print.triggerPrint(html);
+    });
 
     const newCustBtn = container.querySelector('#btn-new-customer');
     if (newCustBtn) newCustBtn.addEventListener('click', () => openCustomerForm(null));
@@ -1181,17 +1354,19 @@
     });
   }
 
-  function openCustomerForm(customerId) {
+  function openCustomerForm(customerId, preset = null) {
     const Store = global.Gestock.Store;
     const F = global.Gestock.Format;
     const state = Store.getState();
     const c = customerId ? state.customers.find(x => x.id === customerId) : null;
+    const preName = c ? c.name : ((preset && preset.name) || '');
+    const prePhone = c ? c.phone : ((preset && preset.phone) || '');
 
     const body = `
       <form id="cust-form" class="form-grid">
         <div class="form-group span-2">
           <label class="form-label">Raison sociale / Nom complet *</label>
-          <input type="text" class="input" name="name" value="${F.esc(c ? c.name : '')}" required placeholder="Ex: Établissements Diallo & Frères" />
+          <input type="text" class="input" name="name" value="${F.esc(preName)}" required placeholder="Ex: Établissements Diallo & Frères" />
         </div>
         <div class="form-group">
           <label class="form-label">Type de compte</label>
@@ -1206,7 +1381,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">Téléphone</label>
-          <input type="text" class="input" name="phone" value="${F.esc(c ? c.phone : '')}" />
+          <input type="text" class="input" name="phone" value="${F.esc(prePhone)}" />
         </div>
         <div class="form-group">
           <label class="form-label">Email</label>
@@ -1522,7 +1697,258 @@
     });
   }
 
+  /**
+   * MODALE SUIVI DÉTAILLÉ D'UN CLIENT PAR NUMÉRO DE TÉLÉPHONE
+   * - Nombre de passages (sur la période et au total)
+   * - Différents produits achetés sur la période (quantités, PU moyen, CA TTC)
+   * - Chiffre d'affaires & historique des passages + Impression A4 / Export CSV
+   */
+  function openPhoneClientModal(phoneOrKey, initFrom = '', initTo = '') {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    const today = F.todayISO();
+    let dFrom = initFrom || '';
+    let dTo = initTo || '';
+
+    function drawModal() {
+      const state = Store.getState();
+      const fmt = (v) => F.formatMoney(v, state.settings);
+      const profile = Store.getClientProfileByPhone(phoneOrKey, { dateFrom: dFrom, dateTo: dTo });
+      if (!profile) {
+        global.Gestock.App.toast('Aucun historique trouvé pour ce numéro de téléphone.', 'warning');
+        return;
+      }
+
+      const periodTxt = (dFrom || dTo)
+        ? `Du ${dFrom ? F.formatDate(dFrom) : 'Début'} au ${dTo ? F.formatDate(dTo) : F.formatDate(today)}`
+        : 'Tout l\'historique';
+
+      global.Gestock.App.openModal({
+        title: `Suivi Client — ${profile.displayName} (${profile.displayPhone})`,
+        size: 'modal-xl',
+        body: `
+          <div class="stack-md">
+            <!-- En-tête + Filtre Période -->
+            <div class="card card-body-tight" style="background:var(--bg-subtle);">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                <div class="row-wrap" style="gap:8px;align-items:center;">
+                  <span class="badge ${profile.isRegistered ? 'badge-success' : 'badge-info'}">${profile.isRegistered ? 'Client Enregistré (' + F.esc(profile.registeredCode) + ')' : 'Client de Passage'}</span>
+                  <input type="date" class="input" id="pcm-from" value="${F.esc(dFrom)}" style="width:auto;padding:5px 8px;" />
+                  <span class="text-muted">au</span>
+                  <input type="date" class="input" id="pcm-to" value="${F.esc(dTo)}" style="width:auto;padding:5px 8px;" />
+                </div>
+                <div class="pill-bar">
+                  <button type="button" class="pill ${!dFrom && !dTo ? 'active' : ''}" data-pcm-p="all">Tout</button>
+                  <button type="button" class="pill" data-pcm-p="month">Ce mois</button>
+                  <button type="button" class="pill" data-pcm-p="30d">30j</button>
+                  <button type="button" class="pill" data-pcm-p="90d">Trimestre</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- KPIs Passages, Produits & CA -->
+            <div class="grid-4">
+              <div class="kpi-card">
+                <div class="kpi-label">Passages dans la structure</div>
+                <div class="kpi-value text-primary">${profile.visitsCount}</div>
+                <div class="kpi-sub">Total cumulé : ${profile.totalVisitsAllTime} passage(s)</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Chiffre d'Affaires TTC</div>
+                <div class="kpi-value money text-success">${fmt(profile.totalCA_TTC)}</div>
+                <div class="kpi-sub">HT : ${fmt(profile.totalCA_HT)}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Produits Achetés</div>
+                <div class="kpi-value">${profile.distinctProductsCount} réf.</div>
+                <div class="kpi-sub">${profile.totalUnits} unité(s) sur la période</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Panier Moyen</div>
+                <div class="kpi-value money">${fmt(profile.avgBasket)}</div>
+                <div class="kpi-sub">Dernier passage : ${profile.lastVisitDate ? F.formatDate(profile.lastVisitDate) : '—'}</div>
+              </div>
+            </div>
+
+            <!-- Tableau 1 : Différents Produits Achetés sur la Période -->
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Différents Produits Achetés (${profile.products.length}) — ${F.esc(periodTxt)}</div>
+              </div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Désignation Produit</th>
+                      <th class="text-center">Nb Achats</th>
+                      <th class="text-right">Quantité Totale</th>
+                      <th class="text-right">PU Moyen TTC</th>
+                      <th class="text-right">Chiffre d'Affaires TTC</th>
+                      <th>Dernier Achat</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${profile.products.length === 0 ? '<tr><td colspan="7" class="text-center text-muted" style="padding:24px;">Aucun produit acheté sur cette période.</td></tr>' : profile.products.map(pr => `
+                      <tr>
+                        <td class="mono">${F.esc(pr.sku)}</td>
+                        <td class="font-semibold">${F.esc(pr.name)}</td>
+                        <td class="text-center"><span class="badge badge-neutral">${pr.buyCount}</span></td>
+                        <td class="text-right num font-bold">${pr.totalQty} ${F.esc(pr.unit)}</td>
+                        <td class="text-right money">${fmt(pr.avgPriceTTC)}</td>
+                        <td class="text-right money font-bold text-primary">${fmt(pr.totalTTC)}</td>
+                        <td>${F.formatDate(pr.lastDate)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tableau 2 : Historique des Passages -->
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Historique des Passages / Ventes (${profile.invoices.length})</div>
+              </div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>N° Vente</th>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th>Articles</th>
+                      <th>Opérateur</th>
+                      <th class="text-right">Montant TTC</th>
+                      <th class="text-right">Documents</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${profile.invoices.length === 0 ? '<tr><td colspan="7" class="text-center text-muted" style="padding:22px;">Aucun passage sur cette période.</td></tr>' : profile.invoices.map(inv => `
+                      <tr>
+                        <td class="mono font-bold">${F.esc(inv.number)}</td>
+                        <td>${F.formatDate(inv.date)}</td>
+                        <td><span class="badge ${inv.saleType === 'credit' ? 'badge-purple' : 'badge-neutral'}">${inv.saleType === 'credit' ? 'Crédit' : 'Comptant'}</span></td>
+                        <td style="font-size:12px;">${(inv.items || []).map(it => `${it.qty}× ${F.esc(it.name)}`).join(', ')}</td>
+                        <td class="text-secondary">${F.esc(inv.user || '—')}</td>
+                        <td class="text-right money font-bold">${fmt(inv.totalTTC)}</td>
+                        <td class="text-right" style="white-space:nowrap;">
+                          <button type="button" class="btn btn-ghost btn-sm" data-pcm-a4="${F.esc(inv.id)}">A4</button>
+                          <button type="button" class="btn btn-ghost btn-sm" data-pcm-bl="${F.esc(inv.id)}">BL</button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `,
+        footer: `
+          ${!profile.isRegistered ? '<button type="button" class="btn btn-secondary" id="pcm-register" style="margin-right:auto;">Enregistrer en compte client</button>' : ''}
+          <button type="button" class="btn btn-secondary" id="pcm-close">Fermer</button>
+          <button type="button" class="btn btn-secondary" id="pcm-csv">Exporter CSV</button>
+          <button type="button" class="btn btn-primary" id="pcm-print">Imprimer Fiche A4</button>
+        `,
+        onMount(modalEl) {
+          modalEl.querySelector('#pcm-from').addEventListener('change', (e) => { dFrom = e.target.value; drawModal(); });
+          modalEl.querySelector('#pcm-to').addEventListener('change', (e) => { dTo = e.target.value; drawModal(); });
+          modalEl.querySelectorAll('[data-pcm-p]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const p = btn.dataset.pcmP;
+              if (p === 'month') { dFrom = today.slice(0, 8) + '01'; dTo = today; }
+              else if (p === '30d') { dFrom = F.addDaysISO(today, -30); dTo = today; }
+              else if (p === '90d') { dFrom = F.addDaysISO(today, -90); dTo = today; }
+              else { dFrom = ''; dTo = ''; }
+              drawModal();
+            });
+          });
+
+          const regBtn = modalEl.querySelector('#pcm-register');
+          if (regBtn) regBtn.addEventListener('click', () => openCustomerForm(null, { name: profile.displayName, phone: profile.displayPhone }));
+
+          modalEl.querySelectorAll('[data-pcm-a4]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const inv = state.invoices.find(i => i.id === btn.dataset.pcmA4);
+              const cObj = inv && state.customers.find(c => c.id === inv.customerId);
+              if (inv) global.Gestock.Print.printInvoiceA4(inv, cObj, state.settings);
+            });
+          });
+          modalEl.querySelectorAll('[data-pcm-bl]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const inv = state.invoices.find(i => i.id === btn.dataset.pcmBl);
+              const cObj = inv && state.customers.find(c => c.id === inv.customerId);
+              if (inv) global.Gestock.Print.printDeliveryNoteA4(inv, cObj, state.settings);
+            });
+          });
+
+          modalEl.querySelector('#pcm-close').addEventListener('click', () => global.Gestock.App.closeModal());
+          modalEl.querySelector('#pcm-csv').addEventListener('click', () => {
+            global.Gestock.CsvExport.downloadCSV(
+              `produits-client-${profile.phoneKey}-${F.todayISO()}.csv`,
+              ['SKU', 'Produit', 'NbAchats', 'QuantiteTotale', 'Unite', 'PUMoyenTTC', 'CA_TTC', 'DernierAchat'],
+              profile.products.map(pr => [pr.sku, pr.name, pr.buyCount, pr.totalQty, pr.unit, pr.avgPriceTTC, pr.totalTTC, pr.lastDate])
+            );
+            global.Gestock.App.toast('Détail des produits achetés exporté en CSV.', 'success');
+          });
+          modalEl.querySelector('#pcm-print').addEventListener('click', () => {
+            const html = `
+              <div class="print-doc">
+                ${global.Gestock.Print.renderCompanyHeader(state.settings, {
+                  title: 'FICHE SUIVI CLIENT PAR TÉLÉPHONE',
+                  metaHtml: `${F.esc(periodTxt)}<br/>Tél : <strong>${F.esc(profile.displayPhone)}</strong>`
+                })}
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;">
+                  <div style="border:1px solid #cbd5e1;border-radius:6px;padding:8px;"><div style="font-size:10px;color:#64748b;">CLIENT</div><div style="font-size:13px;font-weight:800;">${F.esc(profile.displayName)}</div></div>
+                  <div style="border:1px solid #cbd5e1;border-radius:6px;padding:8px;"><div style="font-size:10px;color:#64748b;">PASSAGES</div><div style="font-size:14px;font-weight:800;color:#2563eb;">${profile.visitsCount} (Total: ${profile.totalVisitsAllTime})</div></div>
+                  <div style="border:1px solid #cbd5e1;border-radius:6px;padding:8px;"><div style="font-size:10px;color:#64748b;">CHIFFRE D'AFFAIRES TTC</div><div style="font-size:14px;font-weight:800;color:#059669;">${fmt(profile.totalCA_TTC)}</div></div>
+                  <div style="border:1px solid #cbd5e1;border-radius:6px;padding:8px;"><div style="font-size:10px;color:#64748b;">PRODUITS / PANIER MOY.</div><div style="font-size:13px;font-weight:800;">${profile.distinctProductsCount} réf. · ${fmt(profile.avgBasket)}</div></div>
+                </div>
+                <h3 style="font-size:12.5px;font-weight:800;margin:8px 0 6px;text-transform:uppercase;">Produits Achetés sur la Période</h3>
+                <table class="print-table">
+                  <thead><tr><th>SKU</th><th>Désignation</th><th style="text-align:center;">Nb Achats</th><th style="text-align:right;">Qté Totale</th><th style="text-align:right;">PU Moyen</th><th style="text-align:right;">CA TTC</th><th>Dernier Achat</th></tr></thead>
+                  <tbody>
+                    ${profile.products.length === 0 ? '<tr><td colspan="7" style="text-align:center;color:#64748b;">Aucun produit.</td></tr>' : profile.products.map(pr => `
+                      <tr>
+                        <td style="font-family:monospace;">${F.esc(pr.sku)}</td>
+                        <td><strong>${F.esc(pr.name)}</strong></td>
+                        <td style="text-align:center;">${pr.buyCount}</td>
+                        <td style="text-align:right;">${pr.totalQty} ${F.esc(pr.unit)}</td>
+                        <td style="text-align:right;">${fmt(pr.avgPriceTTC)}</td>
+                        <td style="text-align:right;font-weight:700;">${fmt(pr.totalTTC)}</td>
+                        <td>${F.formatDate(pr.lastDate)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+                <h3 style="font-size:12.5px;font-weight:800;margin:14px 0 6px;text-transform:uppercase;">Détail des Passages (${profile.invoices.length})</h3>
+                <table class="print-table">
+                  <thead><tr><th>N° Vente</th><th>Date</th><th>Mode</th><th>Articles</th><th style="text-align:right;">Montant TTC</th></tr></thead>
+                  <tbody>
+                    ${profile.invoices.length === 0 ? '<tr><td colspan="5" style="text-align:center;color:#64748b;">Aucun passage.</td></tr>' : profile.invoices.map(inv => `
+                      <tr>
+                        <td style="font-family:monospace;font-weight:700;">${F.esc(inv.number)}</td>
+                        <td>${F.formatDate(inv.date)}</td>
+                        <td>${inv.saleType === 'credit' ? 'Crédit' : 'Comptant'}</td>
+                        <td>${(inv.items || []).map(it => `${it.qty}× ${F.esc(it.name)}`).join(', ')}</td>
+                        <td style="text-align:right;font-weight:700;">${fmt(inv.totalTTC)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+                ${global.Gestock.Print.renderPrintFooter({ operatorName: Store.getCurrentUser().name, operationDateTime: new Date().toISOString(), settings: state.settings })}
+              </div>
+            `;
+            global.Gestock.Print.triggerPrint(html);
+          });
+        }
+      });
+    }
+
+    drawModal();
+  }
+
   global.Gestock = global.Gestock || {};
   global.Gestock.Modules = global.Gestock.Modules || {};
-  global.Gestock.Modules.Customers = { render, openPaymentModal, openEditPaymentModal, openCustomerForm, openInvoiceDetailModal, openWhatsAppStatementModal };
+  global.Gestock.Modules.Customers = { render, openPaymentModal, openEditPaymentModal, openCustomerForm, openInvoiceDetailModal, openWhatsAppStatementModal, openPhoneClientModal };
 })(window);

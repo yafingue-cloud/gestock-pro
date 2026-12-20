@@ -43,6 +43,7 @@
     { id: 'acc_sales_vat', family: 'accounting', title: 'Journal des Ventes & Ventilation TVA', desc: 'Factures et tickets sur période, base HT, TVA ventilée (18% / 0% / autres), TTC et encaissements.' },
     { id: 'acc_treasury', family: 'accounting', title: 'Journal de Caisse & Trésorerie par Mode', desc: 'Synthèse et détail des encaissements par compte (Espèces 571, Mobile Money 5211, Carte, Virement, Chèque).' },
     { id: 'acc_clients_balance', family: 'accounting', title: 'Balance des Comptes Clients (Compte 411)', desc: 'Total facturé, réglé, avoirs, solde dû et plafond de crédit de chaque client.' },
+    { id: 'acc_phone_clients', family: 'accounting', title: 'Fréquentation & CA Clients par Téléphone', desc: 'Nombre de passages, produits achetés et chiffre d\'affaires sur la période par numéro de téléphone (clients enregistrés & de passage).' },
     { id: 'acc_aging', family: 'accounting', title: 'Balance Âgée Détaillée des Créances', desc: 'Ancienneté des créances par client (Non échues, 1-30j, 31-60j, 61-90j, +90j).' },
     { id: 'acc_margins', family: 'accounting', title: 'État des Marges par Produit & Résultat Net', desc: 'CA HT, Coût de revient IAS 2, marge brute, taux de marge par produit et résultat net après dépenses.' },
     { id: 'acc_sales_margin_detail', family: 'accounting', title: 'Marge Détaillée sur les Ventes (Factures / Tickets)', desc: 'Marge brute (FCFA et %) dégagée sur chaque vente de la période avec synthèse CA, CMV, Dépenses et Résultat Net.' },
@@ -477,6 +478,34 @@
         { label: 'Rattachées Clients', val: fmt(totLinked) },
         { label: 'Clients concernés', val: String(recap.byClient.filter(x => x.customerId).length) },
         { label: 'Postes de charges', val: String(recap.byNature.length) }
+      ];
+    } else if (reportId === 'acc_phone_clients') {
+      headers = ['Téléphone', 'Nom du Client', 'Statut', 'Passages (Période)', 'Passages (Total)', 'Produits Distincts', 'Unités', 'CA TTC', 'Panier Moyen', 'Dernier Passage'];
+      const rawList = Store.getPhoneClientsDirectory({ dateFrom: filters.dateFrom, dateTo: filters.dateTo });
+      const list = (filters.dateFrom || filters.dateTo) ? rawList.filter(x => x.visitsCount > 0) : rawList;
+      let totV = 0, totCA = 0, totU = 0;
+      rows = list.map(p => {
+        totV += p.visitsCount;
+        totCA += p.totalCA_TTC;
+        totU += p.totalUnits;
+        return [
+          p.displayPhone,
+          p.displayName,
+          p.isRegistered ? 'Enregistré' : 'Passage',
+          String(p.visitsCount),
+          String(p.totalVisitsAllTime),
+          String(p.distinctProductsCount),
+          String(p.totalUnits),
+          fmt(p.totalCA_TTC),
+          fmt(p.avgBasket),
+          p.lastVisitDate ? F.formatDate(p.lastVisitDate) : '—'
+        ];
+      });
+      summaryCards = [
+        { label: 'Clients identifiés', val: String(list.length) },
+        { label: 'Passages (Période)', val: String(totV) },
+        { label: 'Unités vendues', val: String(totU) },
+        { label: 'CA TTC Cumulé', val: fmt(totCA) }
       ];
     } else if (reportId === 'acc_syscohada') {
       headers = ['Date', 'Jnl', 'Pièce', 'Compte', 'Tiers', 'Libellé', 'Débit', 'Crédit'];

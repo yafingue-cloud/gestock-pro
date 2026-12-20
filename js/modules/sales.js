@@ -36,7 +36,7 @@
       if (dateTo && inv.date > dateTo) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
-        const hay = `${inv.number} ${inv.customerName} ${inv.user || ''}`.toLowerCase();
+        const hay = `${inv.number} ${inv.customerName} ${inv.customerPhone || ''} ${inv.user || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -127,7 +127,10 @@
                     <tr>
                       <td class="mono font-bold">${F.esc(inv.number)}</td>
                       <td>${F.formatDate(inv.date)}</td>
-                      <td class="font-semibold">${F.esc(inv.customerName)}</td>
+                      <td class="font-semibold">
+                        <div>${F.esc(inv.customerName)}</div>
+                        ${inv.customerPhone ? `<div class="mono text-muted" style="font-size:11px;">${F.esc(inv.customerPhone)}</div>` : ''}
+                      </td>
                       <td class="text-secondary">${F.esc(inv.user || '—')}</td>
                       <td><span class="badge ${inv.saleType === 'credit' ? 'badge-purple' : 'badge-neutral'}">${inv.saleType === 'credit' ? 'Crédit' : 'Comptant'}</span></td>
                       <td class="text-right num">${inv.items.reduce((s, it) => s + Number(it.qty || 0), 0)}</td>

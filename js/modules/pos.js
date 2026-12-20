@@ -16,6 +16,8 @@
     category: 'ALL',
     saleType: 'cash', // 'cash' | 'credit'
     customerId: 'cust_walkin',
+    walkInName: '',
+    walkInPhone: '',
     mobileTab: 'catalog', // 'catalog' | 'cart'
     paymentSplits: [
       { id: 'sp_1', method: 'cash', amount: '', reference: '' }
@@ -115,6 +117,7 @@
     return products.map(p => {
       const out = p.stockQty <= 0 && !state.settings.pos.allowNegativeStock;
       const inCart = qtyMap[p.id] || 0;
+      const remAfter = p.stockQty - inCart;
       const stockClass = p.stockQty <= 0 ? 'badge-danger' : (p.stockQty <= p.minStock ? 'badge-warning' : 'badge-success');
       return `
         <div class="pos-card ${out ? 'out-of-stock' : ''} ${inCart > 0 ? 'in-cart' : ''}" data-add-prod="${F.esc(p.id)}">
@@ -132,7 +135,7 @@
               <div class="pos-card-price money">${fmt(p.salePriceTTC)}</div>
               <div class="text-muted" style="font-size:10.5px;">TVA ${p.vatRate}% · ${F.esc(p.unit)}</div>
             </div>
-            <span class="badge ${stockClass}">${p.stockQty}</span>
+            <span class="badge ${stockClass}" data-card-stock="${F.esc(p.id)}" title="Stock disponible en magasin">Stock : ${p.stockQty}${inCart > 0 ? ' (' + remAfter + ')' : ''}</span>
           </div>
         </div>
       `;
@@ -143,6 +146,7 @@
 
   function refreshCardBadgesInPlace() {
     if (!activeContainer) return;
+    const state = global.Gestock.Store.getState();
     const qtyMap = getCartQtyMap();
     activeContainer.querySelectorAll('.pos-card[data-add-prod]').forEach(card => {
       const pid = card.dataset.addProd;
@@ -153,6 +157,22 @@
         badge.style.display = q > 0 ? 'inline-flex' : 'none';
         if (q > 0) badge.textContent = '×' + q;
       }
+      const stBadge = card.querySelector('[data-card-stock]');
+      if (stBadge) {
+        const prod = state.products.find(x => x.id === pid);
+        if (prod) stBadge.textContent = `Stock : ${prod.stockQty}${q > 0 ? ' (' + (prod.stockQty - q) + ')' : ''}`;
+      }
+    });
+  }
+
+  function refreshHeldBadgesInPlace() {
+    if (!activeContainer) return;
+    const Store = global.Gestock.Store;
+    const isAdmin = Store.isAdminUser();
+    const heldCount = isAdmin ? Store.getHeldSales().length : 0;
+    activeContainer.querySelectorAll('[data-held-count-badge]').forEach(el => {
+      el.textContent = String(heldCount);
+      el.style.display = heldCount > 0 ? 'inline-flex' : 'none';
     });
   }
 
@@ -342,15 +362,25 @@
     const cartHost = activeContainer.querySelector('#pos-cart-section');
     if (!cartHost) return;
     const prevCartScroll = (cartHost.querySelector('.cart-items') || {}).scrollTop || 0;
+    const isAdmin = Store.isAdminUser();
+    const heldList = isAdmin ? Store.getHeldSales() : [];
 
     cartHost.innerHTML = `
       <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
-        <div class="row-between">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px;">
           <div class="row" style="gap:8px;">
             <button type="button" class="btn btn-ghost btn-sm pos-mob-back-btn" id="pos-back-catalog" style="padding:4px 8px;">← Produits</button>
             <div class="font-bold" style="font-size:14.5px;">Panier <span class="badge badge-primary" style="margin-left:4px;">${totals.totalQty}</span></div>
           </div>
-          ${posState.cart.length > 0 ? '<button type="button" class="btn btn-ghost btn-sm text-danger" id="pos-clear">Vider</button>' : ''}
+          <div class="row" style="gap:5px;">
+            ${isAdmin ? `
+              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-open-held" title="Voir et rappeler les ventes en attente (Administrateur uniquement)" style="padding:4px 8px;font-size:11.5px;">
+                En attente <span class="badge badge-primary" data-held-count-badge style="margin-left:3px;padding:0 5px;font-size:10px;${heldList.length > 0 ? '' : 'display:none;'}">${heldList.length}</span>
+              </button>
+            ` : ''}
+            ${isAdmin && posState.cart.length > 0 ? '<button type="button" class="btn btn-secondary btn-sm" id="pos-hold-sale" title="Mettre cette vente en attente (Administrateur uniquement)" style="padding:4px 8px;font-size:11.5px;">Mettre en attente</button>' : ''}
+            ${posState.cart.length > 0 ? '<button type="button" class="btn btn-ghost btn-sm text-danger" id="pos-clear" style="padding:4px 7px;font-size:11.5px;">Vider</button>' : ''}
+          </div>
         </div>
 
         <div class="pos-desktop-mode-switch" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--bg-subtle);padding:3px;border-radius:8px;border:1px solid var(--border);">
@@ -366,6 +396,20 @@
                 creditCustomers.map(c => `<option value="${F.esc(c.id)}" ${posState.customerId === c.id ? 'selected' : ''}>${F.esc(c.name)} (${F.esc(c.code)})</option>`).join('')
             }
           </select>
+
+          ${posState.saleType === 'cash' && posState.customerId === 'cust_walkin' ? `
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:5px;padding:7px 8px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <div style="position:relative;">
+                  <input type="tel" inputmode="tel" class="input mono" id="pos-walkin-phone" value="${F.esc(posState.walkInPhone)}" placeholder="Tél. client (recherche)" autocomplete="off" style="padding:5px 8px;font-size:12.5px;" />
+                  <div class="pos-autocomplete" id="pos-phone-ac" style="top:calc(100% + 2px);z-index:85;"></div>
+                </div>
+                <input type="text" class="input" id="pos-walkin-name" value="${F.esc(posState.walkInName)}" placeholder="Nom du client" autocomplete="off" style="padding:5px 8px;font-size:12.5px;" />
+              </div>
+              <div id="pos-phone-match-box"></div>
+            </div>
+          ` : ''}
+
           ${posState.saleType === 'credit' && !posState.customerId ? `
             <div style="margin-top:6px;padding:7px 10px;border-radius:6px;background:var(--warning-soft);border:1px solid var(--warning-border);font-size:11.5px;color:#92400e;">
               Sélectionnez le client concerné avant de valider la vente à crédit.
@@ -396,13 +440,18 @@
           </div>
         ` : totals.lines.map(l => {
           const isCustomPrice = Math.round(Number(l.unitPriceTTC)) !== Math.round(Number(l.product.salePriceTTC));
+          const stockAfter = Number(l.product.stockQty || 0) - Number(l.qty || 0);
+          const stockBadge = stockAfter < 0 ? 'badge-danger' : (stockAfter <= Number(l.product.minStock || 0) ? 'badge-warning' : 'badge-success');
           return `
           <div class="cart-item">
             <div class="row-between" style="align-items:flex-start;">
               <div style="min-width:0;flex:1;">
                 <div class="font-semibold truncate" style="font-size:13px;">${F.esc(l.product.name)}</div>
-                <div class="text-muted" style="font-size:11px;">
-                  ${isCustomPrice ? `<span style="color:var(--primary);font-weight:600;">Prix modifié</span> (cat. ${fmt(l.product.salePriceTTC)})` : `Tarif ${fmt(l.product.salePriceTTC)} / ${F.esc(l.product.unit)}`} · TVA ${l.product.vatRate}%
+                <div class="row-wrap" style="gap:5px;margin-top:2px;">
+                  <span class="badge ${stockBadge}" style="font-size:10px;padding:1px 6px;">Stock : ${l.product.stockQty} ${F.esc(l.product.unit)} (reste ${stockAfter})</span>
+                  <span class="text-muted" style="font-size:10.5px;">
+                    ${isCustomPrice ? `<span style="color:var(--primary);font-weight:600;">Prix modifié</span> (cat. ${fmt(l.product.salePriceTTC)})` : `TVA ${l.product.vatRate}%`}
+                  </span>
                 </div>
               </div>
               <button type="button" class="btn-icon text-danger" data-rm-line="${F.esc(l.productId)}" title="Retirer">×</button>
@@ -489,11 +538,109 @@
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         posState.cart = [];
+        posState.walkInName = '';
+        posState.walkInPhone = '';
         posState.paymentSplits = [{ id: 'sp_' + Date.now(), method: enabledMethods[0].id, amount: '', reference: '' }];
         refreshCardBadgesInPlace();
         refreshCartPanel();
         refreshMobileBarAndTabs();
       });
+    }
+
+    const holdBtn = cartHost.querySelector('#pos-hold-sale');
+    if (holdBtn && isAdmin) {
+      holdBtn.addEventListener('click', () => openHoldSalePrompt());
+    }
+    const openHeldBtn = cartHost.querySelector('#pos-open-held');
+    if (openHeldBtn && isAdmin) {
+      openHeldBtn.addEventListener('click', () => openHeldSalesModal());
+    }
+
+    // Saisie Nom & Téléphone client avec reconnaissance instantanée par numéro
+    const wPhoneInp = cartHost.querySelector('#pos-walkin-phone');
+    const wNameInp = cartHost.querySelector('#pos-walkin-name');
+    const phoneAcBox = cartHost.querySelector('#pos-phone-ac');
+    const phoneMatchBox = cartHost.querySelector('#pos-phone-match-box');
+
+    function updatePhoneRecognition(autoFillName = false) {
+      if (!phoneMatchBox) return;
+      const pk = Store.normalizePhoneKey(posState.walkInPhone);
+      if (!pk || pk.length < 6) {
+        phoneMatchBox.innerHTML = '';
+        return;
+      }
+      const profile = Store.getClientProfileByPhone(posState.walkInPhone);
+      if (!profile) {
+        phoneMatchBox.innerHTML = '<div class="text-muted" style="font-size:11px;">Nouveau contact — sera enregistré sur cette vente pour le suivi des passages.</div>';
+        return;
+      }
+      if (autoFillName && wNameInp && !posState.walkInName.trim() && profile.displayName) {
+        posState.walkInName = profile.displayName;
+        wNameInp.value = profile.displayName;
+      }
+      phoneMatchBox.innerHTML = `
+        <div class="row-between" style="padding:5px 8px;border-radius:6px;background:var(--success-soft);border:1px solid var(--success-border);font-size:11.5px;gap:6px;">
+          <div style="min-width:0;">
+            <strong class="text-success">Client reconnu : ${F.esc(profile.displayName)}</strong>
+            <div class="text-secondary" style="font-size:11px;">${profile.totalVisitsAllTime} passage(s) · CA : <strong class="money">${fmt(profile.totalCA_TTC)}</strong></div>
+          </div>
+          <button type="button" class="btn btn-soft-primary btn-sm" id="pos-view-phone-hist" style="padding:3px 8px;font-size:11px;min-height:28px;flex-shrink:0;">Historique</button>
+        </div>
+      `;
+      const histBtn = phoneMatchBox.querySelector('#pos-view-phone-hist');
+      if (histBtn) {
+        histBtn.addEventListener('click', () => {
+          if (global.Gestock.Modules.Customers && global.Gestock.Modules.Customers.openPhoneClientModal) {
+            global.Gestock.Modules.Customers.openPhoneClientModal(profile.phoneKey);
+          }
+        });
+      }
+    }
+
+    if (wPhoneInp) {
+      updatePhoneRecognition(false);
+      wPhoneInp.addEventListener('input', (e) => {
+        posState.walkInPhone = e.target.value;
+        updatePhoneRecognition(true);
+        if (phoneAcBox) {
+          const matches = Store.searchClientsByPhone(posState.walkInPhone, 6);
+          if (posState.walkInPhone.trim().length >= 3 && matches.length > 0) {
+            phoneAcBox.innerHTML = matches.map((m, i) => `
+              <button type="button" class="pos-ac-item" data-ph-pick="${i}" style="padding:7px 10px;">
+                <div style="min-width:0;flex:1;">
+                  <div class="font-semibold truncate" style="font-size:12.5px;">${F.esc(m.displayName)}</div>
+                  <div class="mono text-muted" style="font-size:11px;">${F.esc(m.displayPhone)} · ${m.totalVisitsAllTime} passage(s)</div>
+                </div>
+                <div class="text-right money font-bold text-primary" style="font-size:12px;">${fmt(m.totalCA_TTC)}</div>
+              </button>
+            `).join('');
+            phoneAcBox.classList.add('open');
+            phoneAcBox.querySelectorAll('[data-ph-pick]').forEach(btn => {
+              btn.addEventListener('mousedown', (ev) => {
+                ev.preventDefault();
+                const picked = matches[Number(btn.dataset.phPick)];
+                if (picked) {
+                  posState.walkInPhone = picked.displayPhone;
+                  posState.walkInName = picked.displayName;
+                  wPhoneInp.value = picked.displayPhone;
+                  if (wNameInp) wNameInp.value = picked.displayName;
+                  phoneAcBox.classList.remove('open');
+                  updatePhoneRecognition(false);
+                }
+              });
+            });
+          } else {
+            phoneAcBox.classList.remove('open');
+            phoneAcBox.innerHTML = '';
+          }
+        }
+      });
+      wPhoneInp.addEventListener('blur', () => {
+        setTimeout(() => { if (phoneAcBox) phoneAcBox.classList.remove('open'); }, 150);
+      });
+    }
+    if (wNameInp) {
+      wNameInp.addEventListener('input', (e) => { posState.walkInName = e.target.value; });
     }
 
     cartHost.querySelector('#mode-cash').addEventListener('click', () => setSaleType('cash'));
@@ -717,6 +864,11 @@
               </div>
               <div class="pos-autocomplete" id="pos-autocomplete"></div>
             </div>
+            ${Store.isAdminUser() ? `
+              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-top-held" title="Ventes en attente (Administrateur uniquement)" style="flex-shrink:0;">
+                Attente <span class="badge badge-primary" data-held-count-badge style="margin-left:3px;padding:0 5px;font-size:10px;${Store.getHeldSales().length > 0 ? '' : 'display:none;'}">${Store.getHeldSales().length}</span>
+              </button>
+            ` : ''}
             <span class="badge badge-neutral" id="pos-prod-count">${products.length} articles</span>
           </div>
 
@@ -744,6 +896,11 @@
     refreshMobileBarAndTabs();
     refreshCartPanel();
 
+    const topHeldBtn = container.querySelector('#pos-top-held');
+    if (topHeldBtn && Store.isAdminUser()) {
+      topHeldBtn.addEventListener('click', () => openHeldSalesModal());
+    }
+
     // Saisie assistée (Autocomplete 100% fluide, zéro clignotement)
     const searchInput = container.querySelector('#pos-search');
     const acBox = container.querySelector('#pos-autocomplete');
@@ -767,8 +924,10 @@
         return;
       }
 
+      const qtyMap = getCartQtyMap();
       acBox.innerHTML = currentSuggestions.map((p, idx) => {
         const out = p.stockQty <= 0 && !stNow.settings.pos.allowNegativeStock;
+        const inCart = qtyMap[p.id] || 0;
         return `
           <button type="button" class="pos-ac-item ${idx === posState.acIndex ? 'active' : ''}" data-ac-pick="${F.esc(p.id)}" ${out ? 'style="opacity:0.55;"' : ''}>
             <div style="min-width:0;flex:1;">
@@ -777,7 +936,7 @@
             </div>
             <div class="text-right" style="flex-shrink:0;">
               <div class="font-bold money text-primary" style="font-size:13.5px;">${fmt(p.salePriceTTC)}</div>
-              <span class="badge ${p.stockQty <= 0 ? 'badge-danger' : (p.stockQty <= p.minStock ? 'badge-warning' : 'badge-success')}" style="font-size:10.5px;padding:2px 7px;margin-top:2px;">Stock : ${p.stockQty}</span>
+              <span class="badge ${p.stockQty <= 0 ? 'badge-danger' : (p.stockQty <= p.minStock ? 'badge-warning' : 'badge-success')}" style="font-size:10.5px;padding:2px 7px;margin-top:2px;">Stock : ${p.stockQty} ${F.esc(p.unit)}${inCart > 0 ? ' (reste ' + (p.stockQty - inCart) + ')' : ''}</span>
             </div>
           </button>
         `;
@@ -853,6 +1012,212 @@
     });
   }
 
+  /* ===================== VENTES EN ATTENTE (ADMINISTRATEUR UNIQUEMENT) ===================== */
+
+  function openHoldSalePrompt() {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    if (!Store.isAdminUser()) {
+      global.Gestock.App.toast('Seul l\'Administrateur peut mettre une vente en attente.', 'error');
+      return;
+    }
+    if (posState.cart.length === 0) return;
+
+    const state = Store.getState();
+    const totals = computeCartTotals();
+    const fmt = (v) => F.formatMoney(v, state.settings);
+    const cust = state.customers.find(c => c.id === posState.customerId);
+    const custLabel = (cust && !cust.isWalkIn)
+      ? cust.name
+      : (posState.walkInName.trim() || (posState.walkInPhone.trim() ? `Client ${posState.walkInPhone.trim()}` : 'Client Comptoir'));
+
+    global.Gestock.App.openModal({
+      title: 'Mettre la vente en attente (Admin)',
+      size: 'modal-sm',
+      body: `
+        <form id="hold-sale-form" class="stack-md">
+          <div style="padding:10px 12px;border-radius:8px;background:var(--primary-soft);border:1px solid var(--primary-border);font-size:12.5px;">
+            <div class="row-between"><span>Client : <strong>${F.esc(custLabel)}</strong></span><strong class="money text-primary">${fmt(totals.totalTTC)}</strong></div>
+            <div class="text-muted" style="font-size:11.5px;margin-top:3px;">${totals.totalQty} article(s) · ${posState.saleType === 'credit' ? 'À Crédit' : 'Comptant'} · Aucun stock déduit tant que non encaissée.</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Repère / Note d'attente (optionnel)</label>
+            <input type="text" class="input" name="label" id="hold-label" placeholder="Ex : Client parti retirer des espèces / Commande téléphone" />
+          </div>
+        </form>
+      `,
+      footer: `
+        <button type="button" class="btn btn-secondary" id="hold-cancel">Annuler</button>
+        <button type="submit" form="hold-sale-form" class="btn btn-primary">Mettre en attente</button>
+      `,
+      onMount(modalEl) {
+        const lbl = modalEl.querySelector('#hold-label');
+        if (lbl && global.innerWidth > 760) lbl.focus();
+        modalEl.querySelector('#hold-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
+        modalEl.querySelector('#hold-sale-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          try {
+            const label = lbl ? lbl.value : '';
+            const held = Store.holdSale({
+              saleType: posState.saleType,
+              customerId: posState.customerId,
+              walkInName: posState.walkInName,
+              walkInPhone: posState.walkInPhone,
+              items: posState.cart.map(c => ({ ...c })),
+              paymentSplits: posState.paymentSplits.map(s => ({ ...s })),
+              notes: posState.notes,
+              label
+            });
+            const enabledMethods = getEnabledMethods();
+            posState.cart = [];
+            posState.walkInName = '';
+            posState.walkInPhone = '';
+            posState.notes = '';
+            posState.paymentSplits = [{ id: 'sp_' + Date.now(), method: enabledMethods[0].id, amount: '', reference: '' }];
+            posState.mobileTab = 'catalog';
+            global.Gestock.App.closeModal();
+            refreshCardBadgesInPlace();
+            refreshCartPanel();
+            refreshMobileBarAndTabs();
+            refreshHeldBadgesInPlace();
+            global.Gestock.App.toast(`Vente ${held.number} mise en attente.`, 'info');
+          } catch (err) {
+            global.Gestock.App.toast(err.message, 'error');
+          }
+        });
+      }
+    });
+  }
+
+  function openHeldSalesModal() {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    if (!Store.isAdminUser()) {
+      global.Gestock.App.toast('Accès réservé à l\'Administrateur.', 'error');
+      return;
+    }
+    const state = Store.getState();
+    const fmt = (v) => F.formatMoney(v, state.settings);
+    const heldList = Store.getHeldSales();
+
+    function drawHeldList() {
+      const list = Store.getHeldSales();
+      global.Gestock.App.openModal({
+        title: `Ventes en Attente (${list.length}) — Administrateur`,
+        size: 'modal-lg',
+        body: list.length === 0
+          ? '<div class="empty-state" style="padding:32px 16px;"><div>Aucune vente en attente actuellement.</div><div class="text-muted" style="font-size:12px;">Utilisez « Mettre en attente » depuis le panier pour suspendre une vente et la reprendre plus tard.</div></div>'
+          : `
+            <div class="stack-sm">
+              ${list.map(h => {
+                const preview = (h.items || []).slice(0, 3).map(it => `${it.qty}× ${it.name}`).join(', ') + ((h.items || []).length > 3 ? ` (+${h.items.length - 3})` : '');
+                const timeStr = h.timestamp ? new Date(h.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+                return `
+                  <div class="card card-body-tight" style="border-color:var(--border-strong);">
+                    <div class="row-between" style="flex-wrap:wrap;gap:10px;align-items:flex-start;">
+                      <div style="min-width:0;flex:1;">
+                        <div class="row-wrap" style="gap:6px;">
+                          <span class="mono font-bold text-primary">${F.esc(h.number)}</span>
+                          <span class="badge ${h.saleType === 'credit' ? 'badge-purple' : 'badge-info'}">${h.saleType === 'credit' ? 'À Crédit' : 'Comptant'}</span>
+                          <span class="text-muted" style="font-size:11.5px;">${F.formatDate(h.date)} ${timeStr}</span>
+                        </div>
+                        <div class="font-semibold" style="margin-top:4px;">${F.esc(h.customerDisplay)}${h.walkInPhone ? ` <span class="mono text-muted" style="font-size:11.5px;">(${F.esc(h.walkInPhone)})</span>` : ''}</div>
+                        ${h.label ? `<div class="text-primary" style="font-size:12px;margin-top:2px;">Note : ${F.esc(h.label)}</div>` : ''}
+                        <div class="text-secondary" style="font-size:12px;margin-top:3px;">${F.esc(preview)}</div>
+                      </div>
+                      <div class="text-right" style="flex-shrink:0;">
+                        <div class="money font-bold text-primary" style="font-size:16px;">${fmt(h.totalTTC)}</div>
+                        <div class="text-muted" style="font-size:11px;margin-bottom:6px;">${h.totalQty} unité(s)</div>
+                        <div class="row" style="gap:6px;justify-content:flex-end;">
+                          <button type="button" class="btn btn-success btn-sm" data-recall-held="${F.esc(h.id)}">Rappeler</button>
+                          <button type="button" class="btn btn-soft-danger btn-sm" data-del-held="${F.esc(h.id)}">Suppr.</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `,
+        footer: '<button type="button" class="btn btn-secondary" id="held-close">Fermer</button>',
+        onMount(modalEl) {
+          modalEl.querySelector('#held-close').addEventListener('click', () => global.Gestock.App.closeModal());
+
+          modalEl.querySelectorAll('[data-recall-held]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const doRecall = () => {
+                try {
+                  const held = Store.recallHeldSale(btn.dataset.recallHeld);
+                  const enabledMethods = getEnabledMethods();
+                  posState.saleType = held.saleType || 'cash';
+                  posState.customerId = held.customerId || (posState.saleType === 'credit' ? '' : 'cust_walkin');
+                  posState.walkInName = held.walkInName || '';
+                  posState.walkInPhone = held.walkInPhone || '';
+                  posState.notes = held.notes || '';
+                  posState.cart = (held.items || []).map(it => ({
+                    productId: it.productId,
+                    qty: Number(it.qty || 1),
+                    discountPct: Number(it.discountPct || 0),
+                    unitPriceTTC: Number(it.unitPriceTTC || 0)
+                  }));
+                  posState.paymentSplits = (held.paymentSplits && held.paymentSplits.length > 0)
+                    ? held.paymentSplits.map(s => ({ ...s }))
+                    : [{ id: 'sp_' + Date.now(), method: enabledMethods[0].id, amount: '', reference: '' }];
+                  posState.mobileTab = 'cart';
+
+                  global.Gestock.App.closeModal();
+                  refreshCardBadgesInPlace();
+                  refreshCartPanel();
+                  refreshMobileBarAndTabs();
+                  refreshHeldBadgesInPlace();
+                  global.Gestock.App.toast(`Vente ${held.number} rappelée dans le panier.`, 'success');
+                } catch (err) {
+                  global.Gestock.App.toast(err.message, 'error');
+                }
+              };
+
+              if (posState.cart.length > 0) {
+                global.Gestock.App.confirmAction({
+                  title: 'Remplacer le panier actuel ?',
+                  message: `Le panier actuel contient déjà ${posState.cart.length} article(s). Voulez-vous le remplacer par la vente en attente ?`,
+                  confirmLabel: 'Remplacer et rappeler',
+                  confirmClass: 'btn-primary',
+                  onConfirm: doRecall
+                });
+              } else {
+                doRecall();
+              }
+            });
+          });
+
+          modalEl.querySelectorAll('[data-del-held]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const h = list.find(x => x.id === btn.dataset.delHeld);
+              if (!h) return;
+              global.Gestock.App.doubleConfirmDelete({
+                title: 'Supprimer une vente en attente',
+                itemName: `${h.number} — ${h.customerDisplay} (${fmt(h.totalTTC)})`,
+                impactText: 'Cette vente suspendue sera définitivement effacée.',
+                onConfirm: () => {
+                  try {
+                    Store.deleteHeldSale(h.id);
+                    refreshHeldBadgesInPlace();
+                    global.Gestock.App.toast(`Vente en attente ${h.number} supprimée.`, 'info');
+                    drawHeldList();
+                  } catch (err) {
+                    global.Gestock.App.toast(err.message, 'error');
+                  }
+                }
+              });
+            });
+          });
+        }
+      });
+    }
+
+    drawHeldList();
+  }
+
   /* ===================== VALIDATION DE LA VENTE ===================== */
 
   function submitSale() {
@@ -883,6 +1248,9 @@
     }
 
     const cust = state.customers.find(c => c.id === posState.customerId) || state.customers[0];
+    const custDisplayName = (cust && cust.isWalkIn && posState.walkInName.trim())
+      ? `${posState.walkInName.trim()}${posState.walkInPhone.trim() ? ' (' + posState.walkInPhone.trim() + ')' : ''}`
+      : (cust ? `${cust.name}${posState.walkInPhone.trim() ? ' (' + posState.walkInPhone.trim() + ')' : ''}` : 'Client Comptoir');
     const enabledMethods = getEnabledMethods();
     const activeSplits = posState.paymentSplits
       .map(s => ({ method: s.method, amount: Number(s.amount || 0), reference: s.reference }))
@@ -898,7 +1266,7 @@
       title: posState.saleType === 'credit' ? 'Confirmer la vente à crédit' : 'Confirmer l\'encaissement de la vente',
       message: `Voulez-vous valider cette vente ${posState.saleType === 'credit' ? 'à crédit' : 'au comptant'} (${totals.lines.length} article(s)) ?`,
       details: [
-        { label: 'Client', value: cust ? cust.name : 'Client Comptoir' },
+        { label: 'Client', value: custDisplayName },
         { label: 'Total à payer TTC', value: fmt(totals.totalTTC) },
         { label: 'Règlement(s) versé(s)', value: splitsSummary },
         posState.saleType === 'cash'
@@ -922,6 +1290,8 @@
       const { invoice } = Store.createSale({
         customerId: posState.customerId,
         saleType: posState.saleType,
+        walkInName: posState.walkInName,
+        walkInPhone: posState.walkInPhone,
         items: posState.cart.map(c => ({
           productId: c.productId,
           qty: c.qty,
@@ -937,6 +1307,9 @@
       const fmt = (v) => F.formatMoney(v, state.settings);
 
       posState.cart = [];
+      posState.walkInName = '';
+      posState.walkInPhone = '';
+      posState.notes = '';
       posState.paymentSplits = [{ id: 'sp_' + Date.now(), method: enabledMethods[0].id, amount: '', reference: '' }];
       if (posState.saleType === 'credit') posState.customerId = '';
       posState.mobileTab = 'catalog';

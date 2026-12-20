@@ -140,13 +140,13 @@
 
         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;margin-bottom:14px;">
           <div style="font-size:10.5px;text-transform:uppercase;color:#64748b;font-weight:700;">Facturé à</div>
-          <div style="font-size:14px;font-weight:700;margin-top:2px;">${F.esc(customer ? customer.name : invoice.customerName)}</div>
+          <div style="font-size:14px;font-weight:700;margin-top:2px;">${F.esc(customer && !customer.isWalkIn ? customer.name : invoice.customerName)}</div>
           ${customer && !customer.isWalkIn ? `
             <div style="font-size:11.5px;color:#334155;margin-top:2px;">
               Code : ${F.esc(customer.code)} ${customer.taxId ? '· ' + F.esc(customer.taxId) : ''}<br>
-              ${F.esc(customer.address || '')} ${customer.phone ? '· Tél: ' + F.esc(customer.phone) : ''}
+              ${F.esc(customer.address || '')} ${customer.phone || invoice.customerPhone ? '· Tél: ' + F.esc(invoice.customerPhone || customer.phone) : ''}
             </div>
-          ` : ''}
+          ` : (invoice.customerPhone ? `<div style="font-size:11.5px;color:#334155;margin-top:2px;">Contact / Tél : <strong>${F.esc(invoice.customerPhone)}</strong></div>` : '')}
         </div>
 
         <table class="print-table">
@@ -230,13 +230,13 @@
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;">
           <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;">
             <div style="font-size:10.5px;text-transform:uppercase;color:#64748b;font-weight:700;">Destinataire / Client Livré</div>
-            <div style="font-size:14px;font-weight:800;margin-top:3px;">${F.esc(customer ? customer.name : invoice.customerName)}</div>
+            <div style="font-size:14px;font-weight:800;margin-top:3px;">${F.esc(customer && !customer.isWalkIn ? customer.name : invoice.customerName)}</div>
             ${customer && !customer.isWalkIn ? `
               <div style="font-size:11.5px;color:#334155;margin-top:3px;">
-                Code : <strong>${F.esc(customer.code)}</strong>${customer.phone ? ' · Tél : ' + F.esc(customer.phone) : ''}<br>
+                Code : <strong>${F.esc(customer.code)}</strong>${customer.phone || invoice.customerPhone ? ' · Tél : ' + F.esc(invoice.customerPhone || customer.phone) : ''}<br>
                 ${customer.address ? 'Adresse : ' + F.esc(customer.address) : ''}
               </div>
-            ` : '<div style="font-size:11.5px;color:#64748b;margin-top:2px;">Livraison comptoir / directe</div>'}
+            ` : `<div style="font-size:11.5px;color:#64748b;margin-top:2px;">${invoice.customerPhone ? 'Tél : <strong>' + F.esc(invoice.customerPhone) + '</strong> · ' : ''}Livraison comptoir / directe</div>`}
           </div>
           <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:10px 14px;">
             <div style="font-size:10.5px;text-transform:uppercase;color:#0369a1;font-weight:700;">Récapitulatif Expédition</div>
@@ -320,6 +320,7 @@
           <div>N° : <strong>${F.esc(invoice.number)}</strong></div>
           <div>Date : ${F.formatDate(invoice.date)}</div>
           <div>Client : ${F.esc(invoice.customerName)}</div>
+          ${invoice.customerPhone ? `<div>Tél : ${F.esc(invoice.customerPhone)}</div>` : ''}
           <div>Type : ${invoice.saleType === 'credit' ? 'CRÉDIT' : 'COMPTANT'}</div>
         </div>
         <div style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:8px;">

@@ -324,6 +324,7 @@
     if (!Array.isArray(target.stockTransfers)) target.stockTransfers = demo.stockTransfers;
     if (!Array.isArray(target.proformas)) target.proformas = demo.proformas || [];
     if (!Array.isArray(target.expenses)) target.expenses = demo.expenses || [];
+    if (!Array.isArray(target.heldSales)) target.heldSales = [];
     target.settings.referentials = Object.assign({}, def.referentials, target.settings.referentials || {});
     if (!Array.isArray(target.settings.referentials.locations)) target.settings.referentials.locations = def.referentials.locations;
     if (!Array.isArray(target.settings.referentials.families)) target.settings.referentials.families = def.referentials.families;
@@ -1405,9 +1406,295 @@
     return { totalReceivables, buckets };
   }
 
+  function normalizePhoneKey(phone) {
+    let digits = String(phone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('225') && (digits.length === 13 || digits.length === 11)) digits = digits.slice(3);
+    else if (digits.startsWith('221') && digits.length === 12) digits = digits.slice(3);
+    return digits;
+  }
+
+  function isAdminUser() {
+    const u = getCurrentUser();
+    return Boolean(u && u.role === 'admin');
+  }
+
+  /**
+   * Répertoire & Analyse des Clients par Numéro de Téléphone (Enregistrés + Clients de passage)
+   * Retourne le nombre de passages, les produits achetés sur la période et le chiffre d'affaires
+   */
+  function getPhoneClientsDirectory({ dateFrom = '', dateTo = '', query = '' } = {}) {
+    const inPeriod = (d) => {
+      if (!d) return true;
+      const iso = String(d).slice(0, 10);
+      if (dateFrom && iso < dateFrom) return false;
+      if (dateTo && iso > dateTo) return false;
+      return true;
+    };
+
+    const byPhone = {};
+    const custById = {};
+    (state.customers || []).forEach(c => {
+      custById[c.id] = c;
+      if (!c.isWalkIn) {
+        const pk = normalizePhoneKey(c.phone);
+        if (pk) {
+          byPhone[pk] = {
+            phoneKey: pk,
+            displayPhone: c.phone,
+            displayName: c.name,
+            registeredCustomerId: c.id,
+            registeredCode: c.code,
+            isRegistered: true,
+            totalVisitsAllTime: 0,
+            visitsCount: 0,
+            totalCA_TTC: 0,
+            totalCA_HT: 0,
+            totalPaid: 0,
+            balanceDue: 0,
+            firstVisitDate: '',
+            lastVisitDate: '',
+            productMap: {},
+            invoices: []
+          };
+        }
+      }
+    });
+
+    const sortedInvs = (state.invoices || []).slice().sort((a, b) => (b.date + b.number).localeCompare(a.date + a.number));
+    sortedInvs.forEach((inv) => {
+      const cust = custById[inv.customerId];
+      const rawPhone = (inv.customerPhone || (cust && !cust.isWalkIn ? cust.phone : '') || '').trim();
+      const pk = inv.customerPhoneKey || normalizePhoneKey(rawPhone);
+      if (!pk) return;
+
+      if (!byPhone[pk]) {
+        byPhone[pk] = {
+          phoneKey: pk,
+          displayPhone: rawPhone,
+          displayName: (inv.customerName && inv.customerName !== 'Client Comptoir') ? inv.customerName : `Client ${rawPhone}`,
+          registeredCustomerId: (cust && !cust.isWalkIn) ? cust.id : null,
+          registeredCode: (cust && !cust.isWalkIn) ? cust.code : '',
+          isRegistered: Boolean(cust && !cust.isWalkIn),
+          totalVisitsAllTime: 0,
+          visitsCount: 0,
+          totalCA_TTC: 0,
+          totalCA_HT: 0,
+          totalPaid: 0,
+          balanceDue: 0,
+          firstVisitDate: '',
+          lastVisitDate: '',
+          productMap: {},
+          invoices: []
+        };
+      }
+
+      const entry = byPhone[pk];
+      if (!entry.displayPhone && rawPhone) entry.displayPhone = rawPhone;
+      if (!entry.isRegistered && inv.customerName && inv.customerName !== 'Client Comptoir' && entry.displayName.startsWith('Client ')) {
+        entry.displayName = inv.customerName;
+      }
+
+      entry.totalVisitsAllTime += 1;
+      if (!entry.firstVisitDate || inv.date < entry.firstVisitDate) entry.firstVisitDate = inv.date;
+      if (!entry.lastVisitDate || inv.date > entry.lastVisitDate) entry.lastVisitDate = inv.date;
+
+      if (!inPeriod(inv.date)) return;
+
+      entry.visitsCount += 1;
+      entry.totalCA_TTC += Number(inv.totalTTC || 0);
+      entry.totalCA_HT += Number(inv.totalHT || 0);
+      entry.totalPaid += Number(inv.amountPaid || 0);
+      entry.balanceDue += Math.max(0, Number(inv.balanceDue || 0));
+      entry.invoices.push(inv);
+
+      (inv.items || []).forEach(it => {
+        if (!entry.productMap[it.productId]) {
+          entry.productMap[it.productId] = {
+            productId: it.productId,
+            sku: it.sku,
+            name: it.name,
+            unit: it.unit || 'PCE',
+            buyCount: 0,
+            totalQty: 0,
+            totalTTC: 0,
+            totalHT: 0,
+            lastDate: inv.date
+          };
+        }
+        const pm = entry.productMap[it.productId];
+        pm.buyCount += 1;
+        pm.totalQty += Number(it.qty || 0);
+        pm.totalTTC += Number(it.totalTTC || 0);
+        pm.totalHT += Number(it.netHT || 0);
+        if (inv.date > pm.lastDate) pm.lastDate = inv.date;
+      });
+    });
+
+    const qRaw = String(query || '').trim().toLowerCase();
+    const qDigits = normalizePhoneKey(qRaw);
+
+    return Object.values(byPhone)
+      .map((e) => {
+        const products = Object.values(e.productMap)
+          .map(p => ({ ...p, avgPriceTTC: p.totalQty > 0 ? Math.round(p.totalTTC / p.totalQty) : 0 }))
+          .sort((a, b) => b.totalTTC - a.totalTTC);
+        const totalUnits = products.reduce((s, p) => s + p.totalQty, 0);
+        return {
+          phoneKey: e.phoneKey,
+          displayPhone: e.displayPhone,
+          displayName: e.displayName,
+          registeredCustomerId: e.registeredCustomerId,
+          registeredCode: e.registeredCode,
+          isRegistered: e.isRegistered,
+          totalVisitsAllTime: e.totalVisitsAllTime,
+          visitsCount: e.visitsCount,
+          totalCA_TTC: Math.round(e.totalCA_TTC),
+          totalCA_HT: Math.round(e.totalCA_HT),
+          totalPaid: Math.round(e.totalPaid),
+          balanceDue: Math.round(e.balanceDue),
+          avgBasket: e.visitsCount > 0 ? Math.round(e.totalCA_TTC / e.visitsCount) : 0,
+          firstVisitDate: e.firstVisitDate,
+          lastVisitDate: e.lastVisitDate,
+          distinctProductsCount: products.length,
+          totalUnits,
+          products,
+          invoices: e.invoices
+        };
+      })
+      .filter((e) => {
+        if (!qRaw) return true;
+        if (qDigits && e.phoneKey.includes(qDigits)) return true;
+        return `${e.displayPhone} ${e.displayName} ${e.registeredCode}`.toLowerCase().includes(qRaw);
+      })
+      .sort((a, b) => (b.visitsCount - a.visitsCount) || (b.totalCA_TTC - a.totalCA_TTC) || a.displayName.localeCompare(b.displayName));
+  }
+
+  function getClientProfileByPhone(phone, { dateFrom = '', dateTo = '' } = {}) {
+    const pk = normalizePhoneKey(phone);
+    if (!pk) return null;
+    const all = getPhoneClientsDirectory({ dateFrom, dateTo });
+    return all.find(c => c.phoneKey === pk) || null;
+  }
+
+  function searchClientsByPhone(query, limit = 8) {
+    const q = String(query || '').trim();
+    if (!q) return [];
+    return getPhoneClientsDirectory({ query: q }).slice(0, limit);
+  }
+
+  /* ===================== VENTES EN ATTENTE (RÉSERVÉ ADMINISTRATEUR UNIQUEMENT) ===================== */
+
+  function getHeldSales() {
+    if (!isAdminUser()) return [];
+    return (state.heldSales || []).slice();
+  }
+
+  function holdSale({ saleType, customerId, walkInName, walkInPhone, items, paymentSplits, notes, label }) {
+    if (!isAdminUser()) {
+      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut mettre une vente en attente.');
+    }
+    const V = global.Gestock.Valuation;
+    const F = global.Gestock.Format;
+    const dec = state.settings.finance.decimals;
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('Le panier est vide : impossible de mettre en attente.');
+    }
+
+    let totalHT = 0, totalVAT = 0, totalTTC = 0, totalQty = 0;
+    const snapshotItems = items.map((line) => {
+      const p = state.products.find(x => x.id === line.productId);
+      if (!p) return null;
+      const qty = Math.max(1, Number(line.qty || 1));
+      const disc = Math.max(0, Number(line.discountPct || 0));
+      const uTTC = (line.unitPriceTTC != null && !isNaN(Number(line.unitPriceTTC))) ? Math.max(0, Number(line.unitPriceTTC)) : Number(p.salePriceTTC || 0);
+      const uHT = V.htFromTtc(uTTC, p.vatRate, 2);
+      const calc = V.computeLineAmounts(uHT, qty, disc, p.vatRate, dec, uTTC);
+      totalHT += calc.netHT;
+      totalVAT += calc.vatAmount;
+      totalTTC += calc.totalTTC;
+      totalQty += qty;
+      return {
+        productId: p.id,
+        sku: p.sku,
+        name: p.name,
+        qty,
+        discountPct: disc,
+        unitPriceTTC: uTTC,
+        unitPriceHT: uHT,
+        totalTTC: calc.totalTTC
+      };
+    }).filter(Boolean);
+
+    if (snapshotItems.length === 0) throw new Error('Aucun produit valide dans le panier.');
+
+    const cust = state.customers.find(c => c.id === customerId);
+    const cleanName = String(walkInName || '').trim();
+    const cleanPhone = String(walkInPhone || '').trim();
+    const customerDisplay = (cust && !cust.isWalkIn)
+      ? cust.name
+      : (cleanName || (cleanPhone ? `Client ${cleanPhone}` : 'Client Comptoir'));
+
+    state.heldSales = state.heldSales || [];
+    const seq = state.heldSales.length + 1;
+    const held = {
+      id: uid('hold'),
+      number: `ATT-${F.todayISO().replace(/-/g, '').slice(2)}-${String(seq).padStart(2, '0')}${String(Date.now()).slice(-2)}`,
+      date: F.todayISO(),
+      timestamp: new Date().toISOString(),
+      saleType: saleType === 'credit' ? 'credit' : 'cash',
+      customerId: customerId || (saleType === 'credit' ? '' : 'cust_walkin'),
+      walkInName: cleanName,
+      walkInPhone: cleanPhone || (cust && !cust.isWalkIn ? (cust.phone || '') : ''),
+      customerDisplay,
+      label: String(label || '').trim(),
+      notes: String(notes || '').trim(),
+      items: snapshotItems,
+      paymentSplits: Array.isArray(paymentSplits) ? paymentSplits.map(s => ({ ...s })) : [],
+      totalHT: V.roundMoney(totalHT, dec),
+      totalVAT: V.roundMoney(totalVAT, dec),
+      totalTTC: V.roundMoney(totalTTC, dec),
+      totalQty,
+      user: getCurrentUser().name,
+      userId: getCurrentUser().id
+    };
+
+    state.heldSales.unshift(held);
+    logAudit('SALE_HELD', `Vente mise en attente ${held.number} (${customerDisplay} — ${F.formatMoney(held.totalTTC, state.settings)})`);
+    notify('sale:held');
+    return held;
+  }
+
+  function recallHeldSale(holdId) {
+    if (!isAdminUser()) {
+      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut rappeler une vente en attente.');
+    }
+    state.heldSales = state.heldSales || [];
+    const idx = state.heldSales.findIndex(h => h.id === holdId);
+    if (idx === -1) throw new Error('Vente en attente introuvable.');
+    const [held] = state.heldSales.splice(idx, 1);
+    logAudit('SALE_RECALLED', `Rappel vente en attente ${held.number} (${held.customerDisplay})`);
+    notify('sale:recalled');
+    return held;
+  }
+
+  function deleteHeldSale(holdId) {
+    if (!isAdminUser()) {
+      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut supprimer une vente en attente.');
+    }
+    state.heldSales = state.heldSales || [];
+    const idx = state.heldSales.findIndex(h => h.id === holdId);
+    if (idx === -1) throw new Error('Vente en attente introuvable.');
+    const [removed] = state.heldSales.splice(idx, 1);
+    logAudit('SALE_HELD_DELETED', `Suppression vente en attente ${removed.number} (${removed.customerDisplay})`);
+    notify('sale:held_deleted');
+    return removed;
+  }
+
   /* ===================== VENTES (CAISSE COMPTANT & CRÉDIT) ===================== */
 
-  function createSale({ customerId, saleType, items, paymentMethod, paymentSplits, initialPayment, paymentRef, dueDate, docType, warehouseId, notes, loyaltyDiscount = 0 }) {
+  function createSale({ customerId, saleType, items, paymentMethod, paymentSplits, initialPayment, paymentRef, dueDate, docType, warehouseId, notes, loyaltyDiscount = 0, walkInName = '', walkInPhone = '' }) {
     const V = global.Gestock.Valuation;
     const F = global.Gestock.Format;
     const dec = state.settings.finance.decimals;
@@ -1563,6 +1850,12 @@
       };
     });
 
+    const cleanWalkInName = String(walkInName || '').trim();
+    const cleanWalkInPhone = String(walkInPhone || '').trim();
+    const finalCustomerName = (customer.isWalkIn && cleanWalkInName) ? cleanWalkInName : customer.name;
+    const finalCustomerPhone = cleanWalkInPhone || (!customer.isWalkIn && customer.phone ? customer.phone : '');
+    const finalCustomerPhoneKey = normalizePhoneKey(finalCustomerPhone);
+
     const invoice = {
       id: uid('inv'),
       number: docNumber,
@@ -1571,7 +1864,9 @@
       timestamp: new Date().toISOString(),
       dueDate: computedDueDate,
       customerId: customer.id,
-      customerName: customer.name,
+      customerName: finalCustomerName,
+      customerPhone: finalCustomerPhone,
+      customerPhoneKey: finalCustomerPhoneKey,
       saleType,
       warehouseId: whId,
       user: opUser.name,
@@ -1617,7 +1912,7 @@
           receiptNumber: nextNumber('payment'),
           date: saleDate,
           customerId: customer.id,
-          customerName: customer.name,
+          customerName: finalCustomerName,
           amount: V.roundMoney(sp.amount, dec),
           method: pmObj ? pmObj.id : sp.method,
           methodLabel: pmObj ? pmObj.label : sp.method,
@@ -3483,6 +3778,15 @@
     getCustomerSummary,
     getCustomerLedger,
     getAgingReport,
+    normalizePhoneKey,
+    isAdminUser,
+    getPhoneClientsDirectory,
+    getClientProfileByPhone,
+    searchClientsByPhone,
+    getHeldSales,
+    holdSale,
+    recallHeldSale,
+    deleteHeldSale,
     createSale,
     updateSale,
     deleteSale,
