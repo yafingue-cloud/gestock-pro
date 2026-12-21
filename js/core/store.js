@@ -106,6 +106,8 @@
         { key: 'pos:view', label: 'Visibilité du menu Caisse (POS)', type: 'view' },
         { key: 'pos:create', label: 'Ajouter / Encaisser une nouvelle vente', type: 'create' },
         { key: 'pos:discount', label: 'Appliquer des remises en caisse', type: 'edit' },
+        { key: 'pos:hold', label: 'Mettre une vente en attente à la caisse', type: 'create' },
+        { key: 'pos:recall', label: 'Consulter, reprendre et gérer les ventes en attente', type: 'edit' },
         { key: 'sales:view', label: 'Visibilité du menu Liste des Ventes', type: 'view' },
         { key: 'sales:edit', label: 'Modifier une vente existante', type: 'edit' },
         { key: 'sales:delete', label: 'Supprimer une vente (double confirmation)', type: 'delete' },
@@ -209,7 +211,7 @@
       label: 'Gérant',
       badge: 'badge-purple',
       description: 'Gestion complète commerciale, stocks, achats, crédit client, avoirs, états A4 et paramètres (hors gestion admin).',
-      permissions: ALL_PERMISSION_KEYS.filter(k => k !== 'users:manage' && k !== 'settings:delete')
+      permissions: ALL_PERMISSION_KEYS.filter(k => k !== 'users:manage' && k !== 'settings:delete' && k !== 'pos:hold' && k !== 'pos:recall')
     },
     cashier: {
       label: 'Caissier',
@@ -325,6 +327,11 @@
     if (!Array.isArray(target.proformas)) target.proformas = demo.proformas || [];
     if (!Array.isArray(target.expenses)) target.expenses = demo.expenses || [];
     if (!Array.isArray(target.heldSales)) target.heldSales = [];
+    if (target.settings.rolePermissions && Array.isArray(target.settings.rolePermissions.admin)) {
+      ['pos:hold', 'pos:recall'].forEach(k => {
+        if (!target.settings.rolePermissions.admin.includes(k)) target.settings.rolePermissions.admin.push(k);
+      });
+    }
     target.settings.referentials = Object.assign({}, def.referentials, target.settings.referentials || {});
     if (!Array.isArray(target.settings.referentials.locations)) target.settings.referentials.locations = def.referentials.locations;
     if (!Array.isArray(target.settings.referentials.families)) target.settings.referentials.families = def.referentials.families;
@@ -1584,16 +1591,16 @@
     return getPhoneClientsDirectory({ query: q }).slice(0, limit);
   }
 
-  /* ===================== VENTES EN ATTENTE (RÉSERVÉ ADMINISTRATEUR UNIQUEMENT) ===================== */
+  /* ===================== VENTES EN ATTENTE (DROITS pos:hold / pos:recall) ===================== */
 
   function getHeldSales() {
-    if (!isAdminUser()) return [];
+    if (!hasPermission('pos:recall')) return [];
     return (state.heldSales || []).slice();
   }
 
   function holdSale({ saleType, customerId, walkInName, walkInPhone, items, paymentSplits, notes, label }) {
-    if (!isAdminUser()) {
-      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut mettre une vente en attente.');
+    if (!hasPermission('pos:hold')) {
+      throw new Error('Accès refusé : vous ne disposez pas du droit de mettre une vente en attente (pos:hold).');
     }
     const V = global.Gestock.Valuation;
     const F = global.Gestock.Format;
@@ -1667,8 +1674,8 @@
   }
 
   function recallHeldSale(holdId) {
-    if (!isAdminUser()) {
-      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut rappeler une vente en attente.');
+    if (!hasPermission('pos:recall')) {
+      throw new Error('Accès refusé : vous ne disposez pas du droit de reprendre une vente en attente (pos:recall).');
     }
     state.heldSales = state.heldSales || [];
     const idx = state.heldSales.findIndex(h => h.id === holdId);
@@ -1680,8 +1687,8 @@
   }
 
   function deleteHeldSale(holdId) {
-    if (!isAdminUser()) {
-      throw new Error('Accès réservé à l\'Administrateur : seul l\'administrateur peut supprimer une vente en attente.');
+    if (!hasPermission('pos:recall')) {
+      throw new Error('Accès refusé : vous ne disposez pas du droit de gérer les ventes en attente (pos:recall).');
     }
     state.heldSales = state.heldSales || [];
     const idx = state.heldSales.findIndex(h => h.id === holdId);

@@ -168,8 +168,8 @@
   function refreshHeldBadgesInPlace() {
     if (!activeContainer) return;
     const Store = global.Gestock.Store;
-    const isAdmin = Store.isAdminUser();
-    const heldCount = isAdmin ? Store.getHeldSales().length : 0;
+    const canRecall = Store.hasPermission('pos:recall');
+    const heldCount = canRecall ? Store.getHeldSales().length : 0;
     activeContainer.querySelectorAll('[data-held-count-badge]').forEach(el => {
       el.textContent = String(heldCount);
       el.style.display = heldCount > 0 ? 'inline-flex' : 'none';
@@ -362,8 +362,9 @@
     const cartHost = activeContainer.querySelector('#pos-cart-section');
     if (!cartHost) return;
     const prevCartScroll = (cartHost.querySelector('.cart-items') || {}).scrollTop || 0;
-    const isAdmin = Store.isAdminUser();
-    const heldList = isAdmin ? Store.getHeldSales() : [];
+    const canHold = Store.hasPermission('pos:hold');
+    const canRecall = Store.hasPermission('pos:recall');
+    const heldList = canRecall ? Store.getHeldSales() : [];
 
     cartHost.innerHTML = `
       <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
@@ -373,12 +374,12 @@
             <div class="font-bold" style="font-size:14.5px;">Panier <span class="badge badge-primary" style="margin-left:4px;">${totals.totalQty}</span></div>
           </div>
           <div class="row" style="gap:5px;">
-            ${isAdmin ? `
-              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-open-held" title="Voir et rappeler les ventes en attente (Administrateur uniquement)" style="padding:4px 8px;font-size:11.5px;">
+            ${canRecall ? `
+              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-open-held" title="Voir et reprendre les ventes en attente" style="padding:4px 8px;font-size:11.5px;">
                 En attente <span class="badge badge-primary" data-held-count-badge style="margin-left:3px;padding:0 5px;font-size:10px;${heldList.length > 0 ? '' : 'display:none;'}">${heldList.length}</span>
               </button>
             ` : ''}
-            ${isAdmin && posState.cart.length > 0 ? '<button type="button" class="btn btn-secondary btn-sm" id="pos-hold-sale" title="Mettre cette vente en attente (Administrateur uniquement)" style="padding:4px 8px;font-size:11.5px;">Mettre en attente</button>' : ''}
+            ${canHold && posState.cart.length > 0 ? '<button type="button" class="btn btn-secondary btn-sm" id="pos-hold-sale" title="Mettre cette vente en attente" style="padding:4px 8px;font-size:11.5px;">Mettre en attente</button>' : ''}
             ${posState.cart.length > 0 ? '<button type="button" class="btn btn-ghost btn-sm text-danger" id="pos-clear" style="padding:4px 7px;font-size:11.5px;">Vider</button>' : ''}
           </div>
         </div>
@@ -548,11 +549,11 @@
     }
 
     const holdBtn = cartHost.querySelector('#pos-hold-sale');
-    if (holdBtn && isAdmin) {
+    if (holdBtn && canHold) {
       holdBtn.addEventListener('click', () => openHoldSalePrompt());
     }
     const openHeldBtn = cartHost.querySelector('#pos-open-held');
-    if (openHeldBtn && isAdmin) {
+    if (openHeldBtn && canRecall) {
       openHeldBtn.addEventListener('click', () => openHeldSalesModal());
     }
 
@@ -864,8 +865,8 @@
               </div>
               <div class="pos-autocomplete" id="pos-autocomplete"></div>
             </div>
-            ${Store.isAdminUser() ? `
-              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-top-held" title="Ventes en attente (Administrateur uniquement)" style="flex-shrink:0;">
+            ${Store.hasPermission('pos:recall') ? `
+              <button type="button" class="btn btn-soft-primary btn-sm" id="pos-top-held" title="Ventes en attente" style="flex-shrink:0;">
                 Attente <span class="badge badge-primary" data-held-count-badge style="margin-left:3px;padding:0 5px;font-size:10px;${Store.getHeldSales().length > 0 ? '' : 'display:none;'}">${Store.getHeldSales().length}</span>
               </button>
             ` : ''}
@@ -897,7 +898,7 @@
     refreshCartPanel();
 
     const topHeldBtn = container.querySelector('#pos-top-held');
-    if (topHeldBtn && Store.isAdminUser()) {
+    if (topHeldBtn && Store.hasPermission('pos:recall')) {
       topHeldBtn.addEventListener('click', () => openHeldSalesModal());
     }
 
@@ -1012,13 +1013,13 @@
     });
   }
 
-  /* ===================== VENTES EN ATTENTE (ADMINISTRATEUR UNIQUEMENT) ===================== */
+  /* ===================== VENTES EN ATTENTE (DROITS pos:hold / pos:recall) ===================== */
 
   function openHoldSalePrompt() {
     const Store = global.Gestock.Store;
     const F = global.Gestock.Format;
-    if (!Store.isAdminUser()) {
-      global.Gestock.App.toast('Seul l\'Administrateur peut mettre une vente en attente.', 'error');
+    if (!Store.hasPermission('pos:hold')) {
+      global.Gestock.App.toast('Vous ne disposez pas du droit de mettre une vente en attente.', 'error');
       return;
     }
     if (posState.cart.length === 0) return;
@@ -1032,7 +1033,7 @@
       : (posState.walkInName.trim() || (posState.walkInPhone.trim() ? `Client ${posState.walkInPhone.trim()}` : 'Client Comptoir'));
 
     global.Gestock.App.openModal({
-      title: 'Mettre la vente en attente (Admin)',
+      title: 'Mettre la vente en attente',
       size: 'modal-sm',
       body: `
         <form id="hold-sale-form" class="stack-md">
@@ -1092,18 +1093,17 @@
   function openHeldSalesModal() {
     const Store = global.Gestock.Store;
     const F = global.Gestock.Format;
-    if (!Store.isAdminUser()) {
-      global.Gestock.App.toast('Accès réservé à l\'Administrateur.', 'error');
+    if (!Store.hasPermission('pos:recall')) {
+      global.Gestock.App.toast('Vous ne disposez pas du droit de reprendre les ventes en attente.', 'error');
       return;
     }
     const state = Store.getState();
     const fmt = (v) => F.formatMoney(v, state.settings);
-    const heldList = Store.getHeldSales();
 
     function drawHeldList() {
       const list = Store.getHeldSales();
       global.Gestock.App.openModal({
-        title: `Ventes en Attente (${list.length}) — Administrateur`,
+        title: `Ventes en Attente (${list.length})`,
         size: 'modal-lg',
         body: list.length === 0
           ? '<div class="empty-state" style="padding:32px 16px;"><div>Aucune vente en attente actuellement.</div><div class="text-muted" style="font-size:12px;">Utilisez « Mettre en attente » depuis le panier pour suspendre une vente et la reprendre plus tard.</div></div>'

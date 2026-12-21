@@ -370,6 +370,7 @@
       if (typeof onMount === 'function') {
         onMount(existingBackdrop);
       }
+      autoEnhanceSelects(existingBackdrop);
       return;
     }
 
@@ -400,6 +401,7 @@
     if (typeof onMount === 'function') {
       onMount(backdrop);
     }
+    autoEnhanceSelects(backdrop);
   }
 
   function closeModal() {
@@ -887,6 +889,7 @@
           } catch { /* ignore */ }
         });
       }
+      autoEnhanceSelects(rootEl);
     };
     const mainContentEl = document.getElementById('main-content');
     if (mainContentEl && typeof MutationObserver !== 'undefined') {
@@ -929,7 +932,7 @@
       }, { passive: true });
     }
 
-    // Raccourcis clavier globaux pour une caisse ultra-fluide
+    // Raccourcis clavier globaux + navigation fluide entre champs par Entrée / Maj+Entrée (et Tabulation)
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeModal();
@@ -940,6 +943,8 @@
       } else if (e.key === 'F4' && currentRoute === 'pos') {
         e.preventDefault();
         global.Gestock.Modules.POS.submitSale();
+      } else if (e.key === 'Enter' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        handleEnterFieldNavigation(e);
       }
     });
 
@@ -1054,6 +1059,7 @@
     }
 
     selectEl.dataset.prodAssisted = '1';
+    selectEl.tabIndex = -1;
     selectEl.style.display = 'none';
 
     const wrap = document.createElement('div');
@@ -1296,6 +1302,325 @@
     };
   }
 
+  /* ===================== SAISIE ASSISTÉE UNIVERSELLE (CLIENTS, FOURNISSEURS, ETC.) ===================== */
+
+  function shouldAutoAssistSelect(selectEl) {
+    if (!selectEl || selectEl.tagName !== 'SELECT') return false;
+    if (selectEl.dataset.prodAssisted === '1' || selectEl.dataset.selectAssisted === '1' || selectEl.dataset.noAssist === '1') return false;
+    if (selectEl.disabled || selectEl.multiple) return false;
+    if (selectEl.id === 'pin-user-sel') return false;
+    if (selectEl.closest('#pin-lock-root')) return false;
+    const idName = `${selectEl.id || ''} ${selectEl.name || ''} ${selectEl.className || ''}`.toLowerCase();
+    // Toujours activer la saisie assistée pour clients, fournisseurs, produits, catégories, familles, emplacements, entrepôts, factures, utilisateurs
+    if (/(cust|client|sup|fourn|prod|cat|fam|loc|wh|ware|inv|user|link|target|method|unit|role)/.test(idName)) {
+      return true;
+    }
+    return selectEl.options.length >= 4;
+  }
+
+  function enhanceSearchableSelect(selectEl, options = {}) {
+    if (!selectEl || selectEl.dataset.prodAssisted === '1' || selectEl.dataset.selectAssisted === '1') return null;
+    const F = global.Gestock.Format;
+
+    selectEl.dataset.selectAssisted = '1';
+    selectEl.tabIndex = -1;
+    selectEl.style.display = 'none';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'prod-picker';
+    if (selectEl.style.width) {
+      wrap.style.width = selectEl.style.width;
+      wrap.style.minWidth = '140px';
+    }
+    if (selectEl.style.flex) wrap.style.flex = selectEl.style.flex;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'input prod-picker-input' + (options.compact ? ' is-compact' : '');
+    input.autocomplete = 'off';
+    input.setAttribute('autocorrect', 'off');
+    input.setAttribute('spellcheck', 'false');
+    input.placeholder = options.placeholder || 'Rechercher ou sélectionner...';
+    if (selectEl.style.borderColor) input.style.borderColor = selectEl.style.borderColor;
+    if (selectEl.style.background) input.style.background = selectEl.style.background;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'prod-picker-toggle';
+    toggleBtn.tabIndex = -1;
+    toggleBtn.title = 'Ouvrir la liste';
+    toggleBtn.innerHTML = '▾';
+
+    wrap.appendChild(input);
+    wrap.appendChild(toggleBtn);
+    selectEl.parentNode.insertBefore(wrap, selectEl.nextSibling);
+
+    function readOptions() {
+      const items = [];
+      Array.from(selectEl.options).forEach((opt) => {
+        if (opt.disabled) return;
+        const parent = opt.parentElement;
+        const groupLabel = (parent && parent.tagName === 'OPTGROUP') ? (parent.label || '') : '';
+        items.push({
+          value: opt.value,
+          label: (opt.textContent || '').trim(),
+          group: groupLabel
+        });
+      });
+      return items;
+    }
+
+    function syncInputFromSelect() {
+      const selOpt = selectEl.options[selectEl.selectedIndex];
+      input.value = selOpt ? (selOpt.textContent || '').trim() : '';
+    }
+    syncInputFromSelect();
+
+    if (typeof MutationObserver !== 'undefined') {
+      const mo = new MutationObserver(() => {
+        if (document.activeElement !== input) syncInputFromSelect();
+      });
+      mo.observe(selectEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['value'] });
+    }
+
+    let acIndex = 0;
+    let currentMatches = [];
+    let isOpen = false;
+
+    function filterOptions(query) {
+      const all = readOptions();
+      const nq = normalizeSearchText(query).trim();
+      if (!nq) return all.slice(0, 60);
+      const tokens = nq.split(/\s+/).filter(Boolean);
+      return all.filter(it => {
+        const hay = normalizeSearchText(`${it.label} ${it.group}`);
+        return tokens.every(t => hay.includes(t));
+      }).slice(0, 40);
+    }
+
+    function renderMenu(query) {
+      const menu = getGlobalPickerMenu();
+      currentMatches = filterOptions(query);
+      if (acIndex >= currentMatches.length) acIndex = 0;
+
+      if (currentMatches.length === 0) {
+        menu.innerHTML = '<div class="prod-picker-empty">Aucun élément correspondant.</div>';
+      } else {
+        let lastGroup = '';
+        menu.innerHTML = currentMatches.map((it, idx) => {
+          let groupHtml = '';
+          if (it.group && it.group !== lastGroup) {
+            lastGroup = it.group;
+            groupHtml = `<div style="padding:4px 11px;font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted);background:var(--bg-subtle);border-bottom:1px solid var(--border);">${F.esc(it.group)}</div>`;
+          }
+          const isSelected = it.value === selectEl.value;
+          return `${groupHtml}<button type="button" class="prod-picker-item ${idx === acIndex ? 'active' : ''}" data-sp-idx="${idx}">
+            <div class="prod-picker-item-name" style="flex:1;${isSelected ? 'color:var(--primary);' : ''}">${highlightAssistMatch(it.label, query)}</div>
+            ${isSelected ? '<span class="badge badge-primary" style="font-size:10px;padding:1px 6px;flex-shrink:0;">Actif</span>' : ''}
+          </button>`;
+        }).join('');
+
+        menu.querySelectorAll('[data-sp-idx]').forEach(btn => {
+          btn.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            const picked = currentMatches[Number(btn.dataset.spIdx)];
+            if (picked) pickOption(picked);
+          });
+        });
+      }
+
+      positionPickerMenu(input, menu);
+      menu.classList.add('open');
+      isOpen = true;
+    }
+
+    function openMenu(query) {
+      closeGlobalPickerMenu();
+      acIndex = 0;
+      renderMenu(query);
+
+      const onReposition = () => {
+        if (!document.body.contains(input)) { closeGlobalPickerMenu(); return; }
+        const menu = document.getElementById('global-prod-picker-menu');
+        if (menu && menu.classList.contains('open')) positionPickerMenu(input, menu);
+      };
+      const onDocMouseDown = (e) => {
+        const menu = document.getElementById('global-prod-picker-menu');
+        if (!wrap.contains(e.target) && (!menu || !menu.contains(e.target))) {
+          closeGlobalPickerMenu();
+          isOpen = false;
+          syncInputFromSelect();
+        }
+      };
+      global.addEventListener('resize', onReposition);
+      global.addEventListener('scroll', onReposition, true);
+      document.addEventListener('mousedown', onDocMouseDown);
+      if (global.visualViewport) {
+        global.visualViewport.addEventListener('resize', onReposition);
+        global.visualViewport.addEventListener('scroll', onReposition);
+      }
+      activePickerCleanup = () => {
+        isOpen = false;
+        global.removeEventListener('resize', onReposition);
+        global.removeEventListener('scroll', onReposition, true);
+        document.removeEventListener('mousedown', onDocMouseDown);
+        if (global.visualViewport) {
+          global.visualViewport.removeEventListener('resize', onReposition);
+          global.visualViewport.removeEventListener('scroll', onReposition);
+        }
+      };
+    }
+
+    function pickOption(opt) {
+      const changed = selectEl.value !== opt.value;
+      selectEl.value = opt.value;
+      input.value = opt.label;
+      closeGlobalPickerMenu();
+      isOpen = false;
+      if (changed) {
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    input.addEventListener('focus', () => {
+      if (input.value) input.select();
+      openMenu('');
+    });
+
+    input.addEventListener('input', () => {
+      acIndex = 0;
+      if (!isOpen) openMenu(input.value);
+      else renderMenu(input.value);
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen) { openMenu(''); return; }
+        if (currentMatches.length > 0) {
+          acIndex = (acIndex + 1) % currentMatches.length;
+          renderMenu(input.value);
+          const menu = getGlobalPickerMenu();
+          const act = menu.querySelector('.prod-picker-item.active');
+          if (act) act.scrollIntoView({ block: 'nearest' });
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (isOpen && currentMatches.length > 0) {
+          acIndex = (acIndex - 1 + currentMatches.length) % currentMatches.length;
+          renderMenu(input.value);
+          const menu = getGlobalPickerMenu();
+          const act = menu.querySelector('.prod-picker-item.active');
+          if (act) act.scrollIntoView({ block: 'nearest' });
+        }
+      } else if (e.key === 'Enter') {
+        if (isOpen && currentMatches.length > 0) {
+          e.preventDefault();
+          pickOption(currentMatches[acIndex] || currentMatches[0]);
+          if (document.body.contains(input)) {
+            advanceToNextField(input, e.shiftKey);
+          }
+        }
+      } else if (e.key === 'Escape') {
+        if (isOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeGlobalPickerMenu();
+          syncInputFromSelect();
+        }
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (document.activeElement !== input) {
+          closeGlobalPickerMenu();
+          syncInputFromSelect();
+        }
+      }, 140);
+    });
+
+    toggleBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (isOpen) {
+        closeGlobalPickerMenu();
+        syncInputFromSelect();
+      } else {
+        input.focus();
+        openMenu('');
+      }
+    });
+
+    return { input, wrap, sync: syncInputFromSelect };
+  }
+
+  function autoEnhanceSelects(rootEl) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    rootEl.querySelectorAll('select').forEach((sel) => {
+      if (!shouldAutoAssistSelect(sel)) return;
+      const inTable = Boolean(sel.closest('table'));
+      enhanceSearchableSelect(sel, { compact: inTable });
+    });
+  }
+
+  /* ===================== NAVIGATION ENTRE CHAMPS (ENTRÉE & TABULATION) ===================== */
+
+  function getFocusableFields(scopeEl) {
+    if (!scopeEl) return [];
+    const selector = 'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"]):not([disabled]), select:not([disabled]), textarea:not([disabled])';
+    return Array.from(scopeEl.querySelectorAll(selector)).filter((el) => {
+      if (el.tabIndex < 0) return false;
+      if (el.offsetParent === null) return false;
+      const st = global.getComputedStyle ? global.getComputedStyle(el) : null;
+      if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+      return true;
+    });
+  }
+
+  function advanceToNextField(currentEl, backwards = false) {
+    if (!currentEl) return false;
+    const scope = currentEl.closest('form') || currentEl.closest('.modal-body') || currentEl.closest('.card') || document.getElementById('main-content');
+    const fields = getFocusableFields(scope);
+    const idx = fields.indexOf(currentEl);
+    if (idx === -1) return false;
+
+    const targetIdx = backwards ? idx - 1 : idx + 1;
+    if (targetIdx >= 0 && targetIdx < fields.length) {
+      const next = fields[targetIdx];
+      next.focus();
+      if (next.tagName === 'INPUT' && typeof next.select === 'function' && ['text', 'number', 'tel', 'email'].includes(next.type)) {
+        next.select();
+      }
+      return true;
+    }
+
+    // Sur le dernier champ d'un formulaire : focaliser le bouton de validation pour permettre un 2e Entrée sûr
+    if (!backwards && scope && scope.tagName === 'FORM') {
+      const formId = scope.id;
+      const submitBtn = scope.querySelector('button[type="submit"]:not([disabled])') ||
+        (formId ? document.querySelector(`button[type="submit"][form="${formId}"]:not([disabled])`) : null);
+      if (submitBtn) {
+        submitBtn.focus();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function handleEnterFieldNavigation(e) {
+    const el = e.target;
+    if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'SELECT')) return;
+    if (el.tagName === 'INPUT' && ['submit', 'button', 'reset', 'file'].includes(el.type)) return;
+    // Laisser les champs dédiés gérer Entrée eux-mêmes (PIN, suppression, recherche caisse, recherche tableau)
+    if (el.id === 'pin-code-input' || el.id === 'dcfm-keyword' || el.id === 'pos-search' || el.id === 'prfm-add-price') return;
+    if (el.closest('.search-box')) return;
+
+    const moved = advanceToNextField(el, e.shiftKey);
+    if (moved) {
+      e.preventDefault();
+    }
+  }
+
   function bindLiveTableSearch(inputEl, container, onChange) {
     if (!inputEl) return;
     inputEl.addEventListener('input', (e) => {
@@ -1342,6 +1667,8 @@
     showPinLockScreen,
     bindLiveTableSearch,
     enhanceProductSelect,
+    enhanceSearchableSelect,
+    autoEnhanceSelects,
     closeGlobalPickerMenu,
     toast
   };

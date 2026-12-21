@@ -25,8 +25,9 @@
         <div class="stack-md">
           <div class="row-between">
             <div class="card-title">Bons de Commande Fournisseurs (${orders.length})</div>
-            <div class="row">
+            <div class="row-wrap">
               <button class="btn btn-secondary btn-sm" id="btn-exp-po-csv">Exporter CSV</button>
+              <button class="btn btn-soft-primary" id="btn-auto-po">Commande par Critères</button>
               <button class="btn btn-primary" id="btn-new-po">+ Nouveau Bon de Commande</button>
             </div>
           </div>
@@ -161,6 +162,8 @@
 
     const newPo = container.querySelector('#btn-new-po');
     if (newPo) newPo.addEventListener('click', () => openPurchaseOrderModal());
+    const autoPo = container.querySelector('#btn-auto-po');
+    if (autoPo) autoPo.addEventListener('click', () => openCriteriaOrderModal());
     const newSup = container.querySelector('#btn-new-sup');
     if (newSup) newSup.addEventListener('click', () => openSupplierForm(null));
 
@@ -200,7 +203,7 @@
     });
   }
 
-  function openPurchaseOrderModal(existingPo = null) {
+  function openPurchaseOrderModal(existingPo = null, prefillDraft = null) {
     const Store = global.Gestock.Store;
     const F = global.Gestock.Format;
     const state = Store.getState();
@@ -216,11 +219,11 @@
     }
 
     const draft = {
-      supplierId: existingPo ? existingPo.supplierId : (suppliers[0] ? suppliers[0].id : ''),
-      warehouseId: existingPo ? existingPo.warehouseId : (warehouses[0] ? warehouses[0].id : ''),
+      supplierId: existingPo ? existingPo.supplierId : ((prefillDraft && prefillDraft.supplierId) || (suppliers[0] ? suppliers[0].id : '')),
+      warehouseId: existingPo ? existingPo.warehouseId : ((prefillDraft && prefillDraft.warehouseId) || (warehouses[0] ? warehouses[0].id : '')),
       date: existingPo ? existingPo.date : F.todayISO(),
       expectedDate: existingPo ? existingPo.expectedDate : F.addDaysISO(F.todayISO(), 5),
-      notes: existingPo ? (existingPo.notes || '') : '',
+      notes: existingPo ? (existingPo.notes || '') : ((prefillDraft && prefillDraft.notes) || ''),
       reactivate: false,
       lines: existingPo
         ? (existingPo.items || []).map(it => ({
@@ -229,14 +232,16 @@
             unitCostHT: Number(it.unitCostHT || 0),
             vatRate: Number(it.vatRate != null ? it.vatRate : state.settings.finance.defaultVatRate)
           }))
-        : [
-            {
-              productId: activeProducts[0] ? activeProducts[0].id : '',
-              qty: 10,
-              unitCostHT: activeProducts[0] ? activeProducts[0].purchasePriceHT : 0,
-              vatRate: activeProducts[0] ? activeProducts[0].vatRate : state.settings.finance.defaultVatRate
-            }
-          ]
+        : (prefillDraft && Array.isArray(prefillDraft.lines) && prefillDraft.lines.length > 0
+          ? prefillDraft.lines.map(l => ({ ...l }))
+          : [
+              {
+                productId: activeProducts[0] ? activeProducts[0].id : '',
+                qty: 10,
+                unitCostHT: activeProducts[0] ? activeProducts[0].purchasePriceHT : 0,
+                vatRate: activeProducts[0] ? activeProducts[0].vatRate : state.settings.finance.defaultVatRate
+              }
+            ])
     };
 
     function computePoTotals() {
@@ -625,7 +630,508 @@
     });
   }
 
+  /**
+   * MOTEUR DE CALCUL DE COMMANDE MULTI-CRITÈRES (Règles de gestion de stock IAS 2)
+   * Permet de combiner : Produits vendus sur période, Seuil Min atteint -> Stock Max,
+   * Fournisseur, Niveau de stock (Rupture, Critique, Bas, Sous Max, Stock <= X), Catégorie, Famille, Emplacement.
+   */
+  function computeCriteriaSuggestions(state, criteria) {
+    const V = global.Gestock.Valuation;
+    const dec = state.settings.finance.decimals;
+    const activeProducts = (state.products || []).filter(p => !p.dormant && p.active !== false);
+
+    // 1. Calcul des quantités déjà en commande (BCF en attente 'sent') par produit
+    const onOrderMap = {};
+    (state.purchaseOrders || [])
+      .filter(po => po.status === 'sent')
+      .forEach(po => {
+        (po.items || []).forEach(it => {
+          onOrderMap[it.productId] = (onOrderMap[it.productId] || 0) + Number(it.qty || 0);
+        });
+      });
+
+    // 2. Calcul des quantités vendues sur la période sélectionnée
+    const soldMap = {};
+    (state.invoices || []).forEach(inv => {
+      const d = String(inv.date || '').slice(0, 10);
+      if (criteria.soldFrom && d < criteria.soldFrom) return;
+      if (criteria.soldTo && d > criteria.soldTo) return;
+      (inv.items || []).forEach(it => {
+        soldMap[it.productId] = (soldMap[it.productId] || 0) + Number(it.qty || 0);
+      });
+    });
+
+    // Fournisseur sélectionné (résolu par nom pour matcher product.supplier)
+    const selectedSup = criteria.supplierFilter && criteria.supplierFilter !== 'ALL'
+      ? (state.suppliers || []).find(s => s.id === criteria.supplierFilter)
+      : null;
+
+    const results = [];
+    activeProducts.forEach(p => {
+      // Filtres périmètre (Fournisseur, Catégorie, Famille, Emplacement)
+      if (selectedSup) {
+        const pSup = String(p.supplier || '').trim().toLowerCase();
+        const sName = String(selectedSup.name || '').trim().toLowerCase();
+        if (pSup !== sName) return;
+      }
+      if (criteria.category && criteria.category !== 'ALL' && p.category !== criteria.category) return;
+      if (criteria.family && criteria.family !== 'ALL' && (p.family || '') !== criteria.family) return;
+      if (criteria.location && criteria.location !== 'ALL' && (p.location || '') !== criteria.location) return;
+
+      const stockQty = Number(p.stockQty || 0);
+      const pendingQty = Number(onOrderMap[p.id] || 0);
+      const effStock = criteria.deductPendingOrders ? (stockQty + pendingQty) : stockQty;
+      const minStock = Number(p.minStock || 0);
+      const maxStock = Number(p.maxStock || 0);
+      const soldQty = Number(soldMap[p.id] || 0);
+
+      // Évaluation des déclencheurs combinables (ET / OU)
+      const triggers = [];
+      const reasons = [];
+
+      if (criteria.useMinMax) {
+        const hit = effStock <= minStock;
+        triggers.push(hit);
+        if (hit) reasons.push(`Seuil min atteint (${effStock} ≤ ${minStock})`);
+      }
+
+      if (criteria.useSoldPeriod) {
+        const minSold = Math.max(1, Number(criteria.minSoldQty || 1));
+        const hit = soldQty >= minSold;
+        triggers.push(hit);
+        if (hit) reasons.push(`Vendu : ${soldQty} u.`);
+      }
+
+      if (criteria.useStockLevel) {
+        let hit = false;
+        const lvl = criteria.stockLevelMode || 'out';
+        if (lvl === 'out') { hit = effStock <= 0; if (hit) reasons.push('Rupture (= 0)'); }
+        else if (lvl === 'low') { hit = effStock <= minStock; if (hit) reasons.push(`Critique (≤ ${minStock})`); }
+        else if (lvl === 'warning') { hit = effStock <= Math.ceil(minStock * 1.25); if (hit) reasons.push('Stock bas (≤ Min+25%)'); }
+        else if (lvl === 'below_max') { hit = maxStock > 0 && effStock < maxStock; if (hit) reasons.push(`Sous max (${effStock} < ${maxStock})`); }
+        else if (lvl === 'lte_custom') {
+          const thr = Math.max(0, Number(criteria.customStockMaxThreshold || 0));
+          hit = effStock <= thr;
+          if (hit) reasons.push(`Stock ≤ ${thr}`);
+        }
+        triggers.push(hit);
+      }
+
+      // Si au moins un critère déclencheur est coché, appliquer la logique combinée AND / OR
+      if (triggers.length > 0) {
+        const passed = criteria.combineMode === 'OR'
+          ? triggers.some(Boolean)
+          : triggers.every(Boolean);
+        if (!passed) return;
+      }
+
+      // Calcul de la quantité recommandée selon la règle de gestion de stock
+      const coef = Math.max(0.1, Number(criteria.safetyCoef || 1));
+      const toMaxQty = maxStock > 0 ? Math.max(0, maxStock - effStock) : Math.max(1, (minStock > 0 ? minStock * 2 : 10) - effStock);
+      const soldReplQty = soldQty > 0 ? Math.ceil(soldQty * coef) : 0;
+
+      let suggestedQty = 0;
+      if (criteria.qtyRule === 'sold_repl') {
+        suggestedQty = soldReplQty > 0 ? soldReplQty : toMaxQty;
+      } else if (criteria.qtyRule === 'max_both') {
+        suggestedQty = Math.max(toMaxQty, soldReplQty);
+      } else {
+        // 'fill_to_max' par défaut : ramener exactement au stock maximum
+        suggestedQty = toMaxQty;
+      }
+
+      // Règle stricte de gestion de stock : ne pas dépasser le stock max si plafonnement actif
+      if (criteria.capAtMaxStock && maxStock > 0) {
+        const headroom = Math.max(0, maxStock - effStock);
+        suggestedQty = Math.min(suggestedQty, headroom);
+      }
+
+      suggestedQty = Math.round(suggestedQty);
+      if (suggestedQty <= 0) return;
+
+      const unitCostHT = Number(p.purchasePriceHT || p.cump || 0);
+      const vatRate = Number(p.vatRate != null ? p.vatRate : state.settings.finance.defaultVatRate);
+      const calc = V.computeLineAmounts(unitCostHT, suggestedQty, 0, vatRate, dec);
+
+      results.push({
+        productId: p.id,
+        sku: p.sku,
+        name: p.name,
+        supplier: p.supplier || '—',
+        unit: p.unit || 'PCE',
+        stockQty,
+        pendingQty,
+        effStock,
+        minStock,
+        maxStock,
+        soldQty,
+        reasons,
+        qty: suggestedQty,
+        unitCostHT,
+        vatRate,
+        totalTTC: calc.totalTTC,
+        selected: true
+      });
+    });
+
+    return results.sort((a, b) => (a.effStock - b.effStock) || (b.soldQty - a.soldQty));
+  }
+
+  /**
+   * MODALE ASSISTANT BON DE COMMANDE MULTI-CRITÈRES COMBINABLES
+   */
+  function openCriteriaOrderModal() {
+    const Store = global.Gestock.Store;
+    const F = global.Gestock.Format;
+    const state = Store.getState();
+    const suppliers = state.suppliers || [];
+    const warehouses = state.settings.referentials.warehouses || [];
+    const ref = state.settings.referentials;
+    const today = F.todayISO();
+
+    if (suppliers.length === 0) {
+      global.Gestock.App.toast('Créez d\'abord un fournisseur dans l\'onglet Fournisseurs.', 'warning');
+      return;
+    }
+
+    const criteria = {
+      targetSupplierId: suppliers[0].id,
+      warehouseId: warehouses[0] ? warehouses[0].id : '',
+      supplierFilter: 'ALL',
+      category: 'ALL',
+      family: 'ALL',
+      location: 'ALL',
+      useMinMax: true,
+      useSoldPeriod: false,
+      soldFrom: F.addDaysISO(today, -30),
+      soldTo: today,
+      minSoldQty: 1,
+      useStockLevel: false,
+      stockLevelMode: 'out', // 'out' | 'low' | 'warning' | 'below_max' | 'lte_custom'
+      customStockMaxThreshold: 10,
+      combineMode: 'AND', // 'AND' | 'OR'
+      qtyRule: 'fill_to_max', // 'fill_to_max' | 'sold_repl' | 'max_both'
+      safetyCoef: 1,
+      deductPendingOrders: true,
+      capAtMaxStock: true
+    };
+
+    let currentRows = [];
+
+    function recalcRows() {
+      const prevMap = {};
+      currentRows.forEach(r => { prevMap[r.productId] = { selected: r.selected, qty: r.qty, qtyEdited: r.qtyEdited }; });
+      currentRows = computeCriteriaSuggestions(Store.getState(), criteria).map(r => {
+        const prev = prevMap[r.productId];
+        if (prev) {
+          if (prev.selected === false) r.selected = false;
+          if (prev.qtyEdited) {
+            r.qty = prev.qty;
+            r.qtyEdited = true;
+            const V = global.Gestock.Valuation;
+            r.totalTTC = V.computeLineAmounts(r.unitCostHT, r.qty, 0, r.vatRate, Store.getState().settings.finance.decimals).totalTTC;
+          }
+        }
+        return r;
+      });
+    }
+
+    function drawModal() {
+      const stNow = Store.getState();
+      const fmt = (v) => F.formatMoney(v, stNow.settings);
+      recalcRows();
+      const selectedRows = currentRows.filter(r => r.selected && r.qty > 0);
+      const totalTTC = selectedRows.reduce((s, r) => s + Number(r.totalTTC || 0), 0);
+      const totalUnits = selectedRows.reduce((s, r) => s + Number(r.qty || 0), 0);
+
+      global.Gestock.App.openModal({
+        title: 'Générer un Bon de Commande par Critères de Stock',
+        size: 'modal-xl',
+        body: `
+          <div class="stack-md">
+            <!-- Périmètre & Fournisseur -->
+            <div class="pf-section">
+              <div class="pf-section-title">1. Périmètre &amp; Destinataire de la Commande</div>
+              <div class="form-grid-3">
+                <div class="form-group">
+                  <label class="form-label">Fournisseur du Bon de Commande *</label>
+                  <select class="select" id="crit-target-sup">
+                    ${suppliers.map(s => `<option value="${F.esc(s.id)}" ${criteria.targetSupplierId === s.id ? 'selected' : ''}>${F.esc(s.name)} (${F.esc(s.code)})</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Filtrer sur les produits du fournisseur</label>
+                  <select class="select" id="crit-sup-filter">
+                    <option value="ALL" ${criteria.supplierFilter === 'ALL' ? 'selected' : ''}>Tous les fournisseurs du catalogue</option>
+                    ${suppliers.map(s => `<option value="${F.esc(s.id)}" ${criteria.supplierFilter === s.id ? 'selected' : ''}>Uniquement : ${F.esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Entrepôt de réception</label>
+                  <select class="select" id="crit-wh">
+                    ${warehouses.map(w => `<option value="${F.esc(w.id)}" ${criteria.warehouseId === w.id ? 'selected' : ''}>${F.esc(w.code)} — ${F.esc(w.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Catégorie</label>
+                  <select class="select" id="crit-cat">
+                    <option value="ALL">Toutes catégories</option>
+                    ${(ref.categories || []).map(c => `<option value="${F.esc(c)}" ${criteria.category === c ? 'selected' : ''}>${F.esc(c)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Famille</label>
+                  <select class="select" id="crit-fam">
+                    <option value="ALL">Toutes familles</option>
+                    ${(ref.families || []).map(f => `<option value="${F.esc(f)}" ${criteria.family === f ? 'selected' : ''}>${F.esc(f)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Emplacement Rayon</label>
+                  <select class="select" id="crit-loc">
+                    <option value="ALL">Tous emplacements</option>
+                    ${(ref.locations || []).map(l => `<option value="${F.esc(l)}" ${criteria.location === l ? 'selected' : ''}>${F.esc(l)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Critères combinables & Règles de gestion de stock -->
+            <div class="pf-section">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+                <div class="pf-section-title" style="border:none;padding:0;">2. Critères Combinables &amp; Règles de Gestion de Stock</div>
+                <div class="row" style="gap:6px;font-size:12px;">
+                  <span class="text-muted">Combinaison :</span>
+                  <button type="button" class="pill ${criteria.combineMode === 'AND' ? 'active' : ''}" data-crit-comb="AND">ET (Tous les critères cochés)</button>
+                  <button type="button" class="pill ${criteria.combineMode === 'OR' ? 'active' : ''}" data-crit-comb="OR">OU (Au moins un critère)</button>
+                </div>
+              </div>
+
+              <div class="grid-3" style="gap:10px;">
+                <!-- Critère A : Seuil Min -> Stock Max -->
+                <div style="padding:10px 12px;border-radius:8px;border:1px solid ${criteria.useMinMax ? 'var(--primary)' : 'var(--border)'};background:${criteria.useMinMax ? 'var(--primary-soft)' : 'var(--bg-subtle)'};">
+                  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;font-size:13px;">
+                    <input type="checkbox" id="crit-use-minmax" ${criteria.useMinMax ? 'checked' : ''} />
+                    Seuil Mini atteint → Stock Maxi
+                  </label>
+                  <div class="text-muted" style="font-size:11.5px;margin-top:4px;">Retient les produits dont le stock effectif ≤ seuil minimum pour les ramener au stock maximum.</div>
+                </div>
+
+                <!-- Critère B : Produits vendus sur une période -->
+                <div style="padding:10px 12px;border-radius:8px;border:1px solid ${criteria.useSoldPeriod ? 'var(--primary)' : 'var(--border)'};background:${criteria.useSoldPeriod ? 'var(--primary-soft)' : 'var(--bg-subtle)'};">
+                  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;font-size:13px;">
+                    <input type="checkbox" id="crit-use-sold" ${criteria.useSoldPeriod ? 'checked' : ''} />
+                    Produits vendus sur une période
+                  </label>
+                  ${criteria.useSoldPeriod ? `
+                    <div class="stack-sm" style="margin-top:8px;">
+                      <div class="row" style="gap:5px;">
+                        <input type="date" class="input" id="crit-sfrom" value="${F.esc(criteria.soldFrom)}" style="padding:4px 6px;font-size:12px;" />
+                        <input type="date" class="input" id="crit-sto" value="${F.esc(criteria.soldTo)}" style="padding:4px 6px;font-size:12px;" />
+                      </div>
+                      <div class="row" style="gap:6px;font-size:11.5px;">
+                        <span>Qté min vendue :</span>
+                        <input type="number" min="1" class="input num" id="crit-minsold" value="${criteria.minSoldQty}" style="width:70px;padding:3px 6px;font-size:12px;" />
+                      </div>
+                    </div>
+                  ` : '<div class="text-muted" style="font-size:11.5px;margin-top:4px;">Réapprovisionne les articles ayant enregistré des ventes sur une période donnée.</div>'}
+                </div>
+
+                <!-- Critère C : Niveau de stock -->
+                <div style="padding:10px 12px;border-radius:8px;border:1px solid ${criteria.useStockLevel ? 'var(--primary)' : 'var(--border)'};background:${criteria.useStockLevel ? 'var(--primary-soft)' : 'var(--bg-subtle)'};">
+                  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;font-size:13px;">
+                    <input type="checkbox" id="crit-use-level" ${criteria.useStockLevel ? 'checked' : ''} />
+                    Agir sur le niveau de stock
+                  </label>
+                  ${criteria.useStockLevel ? `
+                    <div class="stack-sm" style="margin-top:8px;">
+                      <select class="select" id="crit-lvl-mode" data-no-assist="1" style="padding:4px 7px;font-size:12px;">
+                        <option value="out" ${criteria.stockLevelMode === 'out' ? 'selected' : ''}>Rupture totale (Stock = 0)</option>
+                        <option value="low" ${criteria.stockLevelMode === 'low' ? 'selected' : ''}>Stock critique (≤ Seuil Min)</option>
+                        <option value="warning" ${criteria.stockLevelMode === 'warning' ? 'selected' : ''}>Stock bas (≤ Min + 25%)</option>
+                        <option value="below_max" ${criteria.stockLevelMode === 'below_max' ? 'selected' : ''}>Tout stock sous le Max (&lt; Max)</option>
+                        <option value="lte_custom" ${criteria.stockLevelMode === 'lte_custom' ? 'selected' : ''}>Stock ≤ seuil personnalisé</option>
+                      </select>
+                      ${criteria.stockLevelMode === 'lte_custom' ? `
+                        <div class="row" style="gap:6px;font-size:11.5px;">
+                          <span>Stock ≤</span>
+                          <input type="number" min="0" class="input num" id="crit-custom-thr" value="${criteria.customStockMaxThreshold}" style="width:76px;padding:3px 6px;font-size:12px;" />
+                        </div>
+                      ` : ''}
+                    </div>
+                  ` : '<div class="text-muted" style="font-size:11.5px;margin-top:4px;">Cible rupture, stock critique, stock bas, sous le max ou seuil personnalisé.</div>'}
+                </div>
+              </div>
+
+              <!-- Règles de calcul des quantités -->
+              <div class="form-grid-3" style="padding-top:6px;border-top:1px dashed var(--border);">
+                <div class="form-group">
+                  <label class="form-label">Règle de calcul des quantités</label>
+                  <select class="select" id="crit-qty-rule" data-no-assist="1">
+                    <option value="fill_to_max" ${criteria.qtyRule === 'fill_to_max' ? 'selected' : ''}>Ramener au Stock Maximum (Max − Stock eff.)</option>
+                    <option value="sold_repl" ${criteria.qtyRule === 'sold_repl' ? 'selected' : ''}>Remplacer les ventes de la période (× coef.)</option>
+                    <option value="max_both" ${criteria.qtyRule === 'max_both' ? 'selected' : ''}>Optimal : Max(Complément Max, Ventes période)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Coefficient de sécurité (ventes)</label>
+                  <input type="number" min="0.5" max="5" step="0.1" class="input num" id="crit-coef" value="${criteria.safetyCoef}" />
+                </div>
+                <div class="form-group" style="justify-content:center;gap:6px;">
+                  <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="crit-deduct-pending" ${criteria.deductPendingOrders ? 'checked' : ''} />
+                    Déduire les commandes déjà en attente (BCF)
+                  </label>
+                  <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
+                    <input type="checkbox" id="crit-cap-max" ${criteria.capAtMaxStock ? 'checked' : ''} />
+                    Plafonner strictement au Stock Maximum
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Aperçu des articles proposés -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <div class="card-title">Produits proposés à la commande (${selectedRows.length} / ${currentRows.length} sélectionné(s))</div>
+                  <div class="text-muted" style="font-size:12px;">Total : <strong>${totalUnits}</strong> unité(s) · Montant estimé TTC : <strong class="money text-primary">${fmt(totalTTC)}</strong></div>
+                </div>
+                <div class="row" style="gap:6px;">
+                  <button type="button" class="btn btn-ghost btn-sm" id="crit-sel-all">Tout cocher</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="crit-sel-none">Tout décocher</button>
+                </div>
+              </div>
+              <div class="table-wrap" style="max-height:280px;overflow-y:auto;">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th style="width:34px;"></th>
+                      <th>Produit &amp; Critères déclenchés</th>
+                      <th>Fournisseur</th>
+                      <th class="text-right">Stock + En cmd</th>
+                      <th class="text-center">Min / Max</th>
+                      <th class="text-right">Vendus</th>
+                      <th style="width:95px;">Qté à cmd</th>
+                      <th class="text-right">P.U. Achat HT</th>
+                      <th class="text-right">Total TTC</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${currentRows.length === 0 ? '<tr><td colspan="9" class="text-center text-muted" style="padding:26px;">Aucun produit ne correspond à cette combinaison de critères (ou tous les stocks sont déjà au maximum).</td></tr>' : currentRows.map((r, idx) => `
+                      <tr style="${!r.selected ? 'opacity:0.5;' : ''}">
+                        <td><input type="checkbox" class="crit-row-chk" data-idx="${idx}" ${r.selected ? 'checked' : ''} /></td>
+                        <td>
+                          <div class="font-semibold">${F.esc(r.name)} <span class="mono text-muted" style="font-size:11px;">(${F.esc(r.sku)})</span></div>
+                          <div class="text-primary" style="font-size:11px;">${F.esc(r.reasons.join(' · ') || 'Périmètre sélectionné')}</div>
+                        </td>
+                        <td class="text-secondary" style="font-size:12px;">${F.esc(r.supplier)}</td>
+                        <td class="text-right num">
+                          <strong>${r.stockQty}</strong>${r.pendingQty > 0 ? ` <span class="text-info">(+${r.pendingQty})</span>` : ''}
+                        </td>
+                        <td class="text-center num text-muted">${r.minStock} / ${r.maxStock || '—'}</td>
+                        <td class="text-right num font-semibold">${r.soldQty}</td>
+                        <td><input type="number" min="1" class="input num crit-row-qty" data-idx="${idx}" value="${r.qty}" style="padding:4px 6px;" /></td>
+                        <td class="text-right money">${fmt(r.unitCostHT)}</td>
+                        <td class="text-right money font-semibold">${fmt(r.totalTTC)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `,
+        footer: `
+          <button type="button" class="btn btn-secondary" id="crit-cancel">Annuler</button>
+          <button type="button" class="btn btn-primary" id="crit-generate" ${selectedRows.length === 0 ? 'disabled' : ''}>Préparer le Bon de Commande (${selectedRows.length} art. · ${fmt(totalTTC)}) →</button>
+        `,
+        onMount(modalEl) {
+          const bindVal = (sel, key, transform) => {
+            const el = modalEl.querySelector(sel);
+            if (!el) return;
+            el.addEventListener('change', () => {
+              criteria[key] = transform ? transform(el) : el.value;
+              if (key === 'supplierFilter' && criteria.supplierFilter !== 'ALL') {
+                criteria.targetSupplierId = criteria.supplierFilter;
+              }
+              drawModal();
+            });
+          };
+          bindVal('#crit-target-sup', 'targetSupplierId');
+          bindVal('#crit-sup-filter', 'supplierFilter');
+          bindVal('#crit-wh', 'warehouseId');
+          bindVal('#crit-cat', 'category');
+          bindVal('#crit-fam', 'family');
+          bindVal('#crit-loc', 'location');
+          bindVal('#crit-use-minmax', 'useMinMax', el => el.checked);
+          bindVal('#crit-use-sold', 'useSoldPeriod', el => el.checked);
+          bindVal('#crit-sfrom', 'soldFrom');
+          bindVal('#crit-sto', 'soldTo');
+          bindVal('#crit-minsold', 'minSoldQty', el => Math.max(1, Number(el.value || 1)));
+          bindVal('#crit-use-level', 'useStockLevel', el => el.checked);
+          bindVal('#crit-lvl-mode', 'stockLevelMode');
+          bindVal('#crit-custom-thr', 'customStockMaxThreshold', el => Math.max(0, Number(el.value || 0)));
+          bindVal('#crit-qty-rule', 'qtyRule');
+          bindVal('#crit-coef', 'safetyCoef', el => Math.max(0.1, Number(el.value || 1)));
+          bindVal('#crit-deduct-pending', 'deductPendingOrders', el => el.checked);
+          bindVal('#crit-cap-max', 'capAtMaxStock', el => el.checked);
+
+          modalEl.querySelectorAll('[data-crit-comb]').forEach(btn => {
+            btn.addEventListener('click', () => { criteria.combineMode = btn.dataset.critComb; drawModal(); });
+          });
+          modalEl.querySelector('#crit-sel-all').addEventListener('click', () => { currentRows.forEach(r => { r.selected = true; }); drawModal(); });
+          modalEl.querySelector('#crit-sel-none').addEventListener('click', () => { currentRows.forEach(r => { r.selected = false; }); drawModal(); });
+
+          modalEl.querySelectorAll('.crit-row-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+              currentRows[Number(chk.dataset.idx)].selected = chk.checked;
+              drawModal();
+            });
+          });
+          modalEl.querySelectorAll('.crit-row-qty').forEach(inp => {
+            inp.addEventListener('change', () => {
+              const r = currentRows[Number(inp.dataset.idx)];
+              if (r) {
+                r.qty = Math.max(1, Number(inp.value || 1));
+                r.qtyEdited = true;
+                const V = global.Gestock.Valuation;
+                r.totalTTC = V.computeLineAmounts(r.unitCostHT, r.qty, 0, r.vatRate, stNow.settings.finance.decimals).totalTTC;
+              }
+              drawModal();
+            });
+          });
+
+          modalEl.querySelector('#crit-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
+          modalEl.querySelector('#crit-generate').addEventListener('click', () => {
+            const chosen = currentRows.filter(r => r.selected && r.qty > 0);
+            if (chosen.length === 0) return;
+            const summaryParts = [];
+            if (criteria.useMinMax) summaryParts.push('Seuil Min → Stock Max');
+            if (criteria.useSoldPeriod) summaryParts.push(`Vendus du ${F.formatDate(criteria.soldFrom)} au ${F.formatDate(criteria.soldTo)}`);
+            if (criteria.useStockLevel) summaryParts.push(`Niveau stock (${criteria.stockLevelMode})`);
+            const autoNotes = `Commande générée par critères (${criteria.combineMode}) : ${summaryParts.join(' + ') || 'Réapprovisionnement ciblé'}`;
+
+            openPurchaseOrderModal(null, {
+              supplierId: criteria.targetSupplierId,
+              warehouseId: criteria.warehouseId,
+              notes: autoNotes,
+              lines: chosen.map(r => ({
+                productId: r.productId,
+                qty: r.qty,
+                unitCostHT: r.unitCostHT,
+                vatRate: r.vatRate
+              }))
+            });
+          });
+        }
+      });
+    }
+
+    drawModal();
+  }
+
   global.Gestock = global.Gestock || {};
   global.Gestock.Modules = global.Gestock.Modules || {};
-  global.Gestock.Modules.Purchases = { render, openPurchaseOrderModal };
+  global.Gestock.Modules.Purchases = { render, openPurchaseOrderModal, openCriteriaOrderModal, computeCriteriaSuggestions };
 })(window);

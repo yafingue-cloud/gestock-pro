@@ -116,11 +116,14 @@
               </div>
 
               <div class="form-group span-2">
-                <label class="form-label">Motif de la correction * (Obligatoire)</label>
-                <input type="text" class="input" id="cor-reason" value="${F.esc(formDraft.reason)}" placeholder="Ex: Casse magasin, erreur de livraison, régularisation contrôle rayon..." list="cor-reason-list" required />
-                <datalist id="cor-reason-list">
-                  ${QUICK_REASONS.map(r => `<option value="${F.esc(r)}"></option>`).join('')}
-                </datalist>
+                <label class="form-label">Motif de la correction * (Obligatoire — cliquez sur ▾ ou choisissez directement un autre motif)</label>
+                <div class="prod-picker" id="cor-reason-wrap">
+                  <input type="text" class="input prod-picker-input" id="cor-reason" value="${F.esc(formDraft.reason)}" placeholder="Saisir un motif ou cliquer sur ▾ pour choisir..." autocomplete="off" required />
+                  <button type="button" class="prod-picker-toggle" id="cor-reason-toggle" tabindex="-1" title="Afficher tous les motifs prédéfinis">▾</button>
+                </div>
+                <div class="pill-bar" style="margin-top:4px;gap:5px;">
+                  ${QUICK_REASONS.map((r, ri) => `<button type="button" class="pill ${formDraft.reason === r ? 'active' : ''}" data-cor-qreason="${ri}" style="font-size:11px;padding:3px 9px;min-height:26px;">${F.esc(r)}</button>`).join('')}
+                </div>
               </div>
               <div class="form-group">
                 <label class="form-label">Observations complémentaires</label>
@@ -222,7 +225,109 @@
     });
     container.querySelector('#cor-warehouse').addEventListener('change', (e) => { formDraft.warehouseId = e.target.value; });
     container.querySelector('#cor-date').addEventListener('change', (e) => { formDraft.date = e.target.value; });
-    container.querySelector('#cor-reason').addEventListener('input', (e) => { formDraft.reason = e.target.value; });
+    const reasonInp = container.querySelector('#cor-reason');
+    const reasonToggle = container.querySelector('#cor-reason-toggle');
+    const reasonWrap = container.querySelector('#cor-reason-wrap');
+
+    const syncReasonPills = () => {
+      container.querySelectorAll('[data-cor-qreason]').forEach(btn => {
+        const txt = QUICK_REASONS[Number(btn.dataset.corQreason)];
+        btn.classList.toggle('active', formDraft.reason === txt);
+      });
+    };
+
+    const openReasonDropdown = (filterTxt = '') => {
+      const menu = document.getElementById('global-prod-picker-menu') || (() => {
+        const m = document.createElement('div');
+        m.id = 'global-prod-picker-menu';
+        m.className = 'prod-picker-menu';
+        document.body.appendChild(m);
+        return m;
+      })();
+      const q = String(filterTxt || '').trim().toLowerCase();
+      // Toujours afficher TOUS les motifs si le texte actuel correspond déjà exactement à un motif prédéfini ou si vide
+      const isExactPreset = QUICK_REASONS.some(r => r.toLowerCase() === q);
+      const list = (!q || isExactPreset) ? QUICK_REASONS : QUICK_REASONS.filter(r => r.toLowerCase().includes(q));
+      const shown = list.length > 0 ? list : QUICK_REASONS;
+
+      menu.innerHTML = shown.map((r, i) => `
+        <button type="button" class="prod-picker-item ${formDraft.reason === r ? 'active' : ''}" data-cor-dd-pick="${i}">
+          <div class="prod-picker-item-name" style="flex:1;">${F.esc(r)}</div>
+          ${formDraft.reason === r ? '<span class="badge badge-primary" style="font-size:10px;padding:1px 6px;">Sélectionné</span>' : ''}
+        </button>
+      `).join('');
+
+      const rect = reasonInp.getBoundingClientRect();
+      const vw = global.innerWidth || 1024;
+      const w = Math.min(vw - 20, Math.max(rect.width, 280));
+      menu.style.width = Math.round(w) + 'px';
+      menu.style.left = Math.round(Math.max(10, Math.min(rect.left, vw - w - 10))) + 'px';
+      menu.style.top = Math.round(rect.bottom + 4) + 'px';
+      menu.style.bottom = 'auto';
+      menu.style.maxHeight = '260px';
+      menu.classList.add('open');
+
+      menu.querySelectorAll('[data-cor-dd-pick]').forEach(btn => {
+        btn.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          const chosen = shown[Number(btn.dataset.corDdPick)];
+          if (chosen) {
+            formDraft.reason = chosen;
+            reasonInp.value = chosen;
+            syncReasonPills();
+          }
+          menu.classList.remove('open');
+        });
+      });
+
+      const onDocClick = (ev) => {
+        if (!reasonWrap.contains(ev.target) && !menu.contains(ev.target)) {
+          menu.classList.remove('open');
+          document.removeEventListener('mousedown', onDocClick);
+        }
+      };
+      document.addEventListener('mousedown', onDocClick);
+    };
+
+    if (reasonInp) {
+      reasonInp.addEventListener('input', (e) => {
+        formDraft.reason = e.target.value;
+        syncReasonPills();
+        openReasonDropdown(formDraft.reason);
+      });
+      reasonInp.addEventListener('focus', () => {
+        openReasonDropdown('');
+      });
+      reasonInp.addEventListener('blur', () => {
+        setTimeout(() => {
+          const menu = document.getElementById('global-prod-picker-menu');
+          if (menu && document.activeElement !== reasonInp) menu.classList.remove('open');
+        }, 150);
+      });
+    }
+    if (reasonToggle) {
+      reasonToggle.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const menu = document.getElementById('global-prod-picker-menu');
+        if (menu && menu.classList.contains('open')) {
+          menu.classList.remove('open');
+        } else {
+          if (reasonInp) reasonInp.focus();
+          openReasonDropdown('');
+        }
+      });
+    }
+    container.querySelectorAll('[data-cor-qreason]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const chosen = QUICK_REASONS[Number(btn.dataset.corQreason)];
+        if (chosen) {
+          formDraft.reason = chosen;
+          if (reasonInp) reasonInp.value = chosen;
+          syncReasonPills();
+        }
+      });
+    });
+
     container.querySelector('#cor-notes').addEventListener('input', (e) => { formDraft.notes = e.target.value; });
 
     container.querySelector('#cor-add-line').addEventListener('click', () => {
