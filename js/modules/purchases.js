@@ -236,20 +236,24 @@
           ? prefillDraft.lines.map(l => ({ ...l }))
           : [
               {
-                productId: activeProducts[0] ? activeProducts[0].id : '',
-                qty: 10,
-                unitCostHT: activeProducts[0] ? activeProducts[0].purchasePriceHT : 0,
-                vatRate: activeProducts[0] ? activeProducts[0].vatRate : state.settings.finance.defaultVatRate
+                productId: '',
+                qty: 1,
+                unitCostHT: 0,
+                vatRate: state.settings.finance.defaultVatRate
               }
             ])
     };
+
+    let focusPoLineIdx = -1;
 
     function computePoTotals() {
       const V = global.Gestock.Valuation;
       const dec = state.settings.finance.decimals;
       let totHT = 0, totVAT = 0, totTTC = 0;
       const detailed = draft.lines.map((l, idx) => {
-        const calc = V.computeLineAmounts(l.unitCostHT, l.qty, 0, l.vatRate, dec);
+        const calc = l.productId
+          ? V.computeLineAmounts(l.unitCostHT, l.qty, 0, l.vatRate, dec)
+          : { netHT: 0, vatAmount: 0, totalTTC: 0 };
         totHT += calc.netHT;
         totVAT += calc.vatAmount;
         totTTC += calc.totalTTC;
@@ -269,14 +273,15 @@
 
       const linesRows = totals.detailed.map((l) => `
         <tr>
-          <td style="min-width:200px;">
+          <td style="min-width:210px;">
             <select class="select po-line-prod" data-idx="${l.idx}" style="padding:5px 8px;font-size:12.5px;">
+              <option value="" ${!l.productId ? 'selected' : ''}>-- Choisir un produit --</option>
               ${products.map(p => `<option value="${F.esc(p.id)}" ${p.id === l.productId ? 'selected' : ''}>${F.esc(p.name)} (${F.esc(p.sku)})</option>`).join('')}
             </select>
           </td>
-          <td style="width:90px;"><input type="number" min="1" step="any" inputmode="numeric" class="input num po-line-qty" data-idx="${l.idx}" value="${l.qty}" style="padding:5px 7px;" /></td>
-          <td style="width:130px;"><input type="number" min="0" step="any" inputmode="decimal" class="input num po-line-cost" data-idx="${l.idx}" value="${l.unitCostHT}" style="padding:5px 7px;" /></td>
-          <td style="width:82px;"><input type="number" min="0" max="100" step="any" inputmode="decimal" class="input num po-line-vat" data-idx="${l.idx}" value="${l.vatRate}" style="padding:5px 7px;" /></td>
+          <td style="width:96px;"><input type="number" min="1" step="any" inputmode="numeric" class="input num po-line-qty" data-idx="${l.idx}" value="${l.qty}" style="width:86px;min-width:86px;padding:5px 6px;text-align:center;" /></td>
+          <td style="width:130px;"><input type="number" min="0" step="any" inputmode="decimal" class="input num po-line-cost" data-idx="${l.idx}" value="${l.unitCostHT}" style="padding:5px 7px;text-align:right;" /></td>
+          <td style="width:82px;"><input type="number" min="0" max="100" step="any" inputmode="decimal" class="input num po-line-vat" data-idx="${l.idx}" value="${l.vatRate}" style="padding:5px 7px;text-align:center;" /></td>
           <td class="text-right money font-semibold" data-po-ltot="${l.idx}">${fmt(l.totalTTC)}</td>
           <td class="text-right">${draft.lines.length > 1 ? `<button type="button" class="btn-icon text-danger po-rm-line" data-idx="${l.idx}">×</button>` : ''}</td>
         </tr>
@@ -396,26 +401,48 @@
           modalEl.querySelector('#po-cancel').addEventListener('click', () => global.Gestock.App.closeModal());
           modalEl.querySelector('#po-add-line').addEventListener('click', () => {
             syncDraftFields();
-            const p = activeProducts[0] || products[0];
-            draft.lines.push({ productId: p ? p.id : '', qty: 5, unitCostHT: p ? p.purchasePriceHT : 0, vatRate: p ? p.vatRate : state.settings.finance.defaultVatRate });
+            draft.lines.push({
+              productId: '',
+              qty: 1,
+              unitCostHT: 0,
+              vatRate: state.settings.finance.defaultVatRate
+            });
+            focusPoLineIdx = draft.lines.length - 1;
             openOrRefresh();
           });
+          let poPickerToFocus = null;
           modalEl.querySelectorAll('.po-line-prod').forEach(sel => {
-            global.Gestock.App.enhanceProductSelect(sel, {
+            const picker = global.Gestock.App.enhanceProductSelect(sel, {
               products,
               includeDormant: isEdit,
+              allowEmpty: true,
               priceMode: 'cost',
               compact: true,
-              placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+              placeholder: 'Taper nom, SKU ou code-barres...'
             });
+            if (picker && Number(sel.dataset.idx) === focusPoLineIdx) {
+              poPickerToFocus = picker;
+            }
             sel.addEventListener('change', () => {
               syncDraftFields();
               const i = Number(sel.dataset.idx);
               const p = products.find(x => x.id === sel.value);
-              if (p) { draft.lines[i].productId = p.id; draft.lines[i].unitCostHT = p.purchasePriceHT; draft.lines[i].vatRate = p.vatRate; }
+              if (p) {
+                draft.lines[i].productId = p.id;
+                draft.lines[i].unitCostHT = p.purchasePriceHT;
+                draft.lines[i].vatRate = p.vatRate;
+              } else {
+                draft.lines[i].productId = '';
+                draft.lines[i].unitCostHT = 0;
+              }
+              focusPoLineIdx = -1;
               openOrRefresh();
             });
           });
+          if (poPickerToFocus) {
+            focusPoLineIdx = -1;
+            setTimeout(() => poPickerToFocus.focus(), 30);
+          }
           modalEl.querySelectorAll('.po-line-qty').forEach(inp => {
             inp.addEventListener('input', () => { draft.lines[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value || 1)); refreshTotalsInPlace(); });
             inp.addEventListener('change', () => { syncDraftFields(); draft.lines[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value || 1)); openOrRefresh(); });
@@ -437,6 +464,10 @@
           modalEl.querySelector('#po-create-form').addEventListener('submit', (e) => {
             e.preventDefault();
             syncDraftFields();
+            if (draft.lines.some(l => !l.productId)) {
+              global.Gestock.App.toast('Veuillez choisir un produit sur chaque ligne ajoutée (ou supprimer la ligne vide).', 'warning');
+              return;
+            }
             const t = computePoTotals();
             const supObj = suppliers.find(s => s.id === draft.supplierId);
 

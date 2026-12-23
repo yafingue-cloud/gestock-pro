@@ -830,14 +830,22 @@
 }
 
 .qty-stepper input {
-  width: 42px;
+  width: 64px;
+  min-width: 64px;
   text-align: center;
   border: none;
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 3px 2px;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 4px;
+  -moz-appearance: textfield;
+}
+
+.qty-stepper input::-webkit-outer-spin-button,
+.qty-stepper input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .qty-stepper input:focus {
@@ -1221,9 +1229,11 @@
     font-size: 16px;
   }
   .qty-stepper input {
-    width: 44px;
-    height: 34px;
-    font-size: 14px;
+    width: 68px;
+    min-width: 68px;
+    height: 36px;
+    font-size: 15px;
+    padding: 4px 5px;
   }
   .pay-split-row {
     grid-template-columns: 1fr 105px 32px;

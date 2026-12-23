@@ -238,22 +238,28 @@
       })
     };
 
+    let focusLineIdx = -1;
+
     function renderEditModal() {
       let totHT = 0, totVAT = 0, totTTC = 0;
       const rowsHtml = draft.items.map((line, idx) => {
-        const uTTC = line.unitPriceTTC != null ? Number(line.unitPriceTTC) : V.ttcFromHt(line.unitPriceHT, line.vatRate, dec);
-        const calc = V.computeLineAmounts(V.htFromTtc(uTTC, line.vatRate, 2), line.qty, line.discountPct, line.vatRate, dec, uTTC);
+        const hasProd = Boolean(line.productId);
+        const uTTC = hasProd ? (line.unitPriceTTC != null ? Number(line.unitPriceTTC) : V.ttcFromHt(line.unitPriceHT, line.vatRate, dec)) : 0;
+        const calc = hasProd
+          ? V.computeLineAmounts(V.htFromTtc(uTTC, line.vatRate, 2), line.qty, line.discountPct, line.vatRate, dec, uTTC)
+          : { netHT: 0, vatAmount: 0, totalTTC: 0 };
         totHT += calc.netHT; totVAT += calc.vatAmount; totTTC += calc.totalTTC;
         return `
           <tr>
-            <td>
+            <td style="min-width:210px;">
               <select class="select es-prod" data-idx="${idx}" style="padding:5px 7px;font-size:12.5px;">
+                <option value="" ${!line.productId ? 'selected' : ''}>-- Choisir un produit --</option>
                 ${state.products.map(p => `<option value="${F.esc(p.id)}" ${p.id === line.productId ? 'selected' : ''}>${F.esc(p.name)} (Stock: ${p.stockQty})</option>`).join('')}
               </select>
             </td>
-            <td style="width:82px;"><input type="number" min="1" class="input num es-qty" data-idx="${idx}" value="${line.qty}" style="padding:5px 6px;" /></td>
-            <td style="width:126px;"><input type="number" min="0" step="any" class="input num es-price" data-idx="${idx}" value="${uTTC}" style="padding:5px 6px;text-align:right;" /></td>
-            <td style="width:72px;"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" class="input num es-disc" data-idx="${idx}" value="${line.discountPct}" style="padding:5px 6px;" /></td>
+            <td style="width:96px;"><input type="number" min="1" inputmode="numeric" class="input num es-qty" data-idx="${idx}" value="${line.qty}" style="width:86px;min-width:86px;padding:5px 6px;text-align:center;" /></td>
+            <td style="width:126px;"><input type="number" min="0" step="any" inputmode="decimal" class="input num es-price" data-idx="${idx}" value="${uTTC}" style="padding:5px 6px;text-align:right;" /></td>
+            <td style="width:74px;"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent}" inputmode="decimal" class="input num es-disc" data-idx="${idx}" value="${line.discountPct}" style="padding:5px 6px;text-align:center;" /></td>
             <td class="text-right money font-semibold">${fmt(calc.totalTTC)}</td>
             <td class="text-right">${draft.items.length > 1 ? `<button type="button" class="btn-icon text-danger es-rm" data-idx="${idx}">×</button>` : ''}</td>
           </tr>
@@ -321,20 +327,30 @@
           modalEl.querySelector('#es-notes').addEventListener('input', (e) => { draft.notes = e.target.value; });
 
           modalEl.querySelector('#es-add').addEventListener('click', () => {
-            const p = state.products.find(x => !x.dormant && x.active) || state.products[0];
-            if (p) {
-              draft.items.push({ productId: p.id, qty: 1, unitPriceHT: p.salePriceHT, unitPriceTTC: p.salePriceTTC, discountPct: 0, vatRate: p.vatRate });
-              renderEditModal();
-            }
+            draft.items.push({
+              productId: '',
+              qty: 1,
+              unitPriceHT: 0,
+              unitPriceTTC: 0,
+              discountPct: 0,
+              vatRate: state.settings.finance.defaultVatRate || 18
+            });
+            focusLineIdx = draft.items.length - 1;
+            renderEditModal();
           });
+          let pickerToFocus = null;
           modalEl.querySelectorAll('.es-prod').forEach(sel => {
-            global.Gestock.App.enhanceProductSelect(sel, {
+            const picker = global.Gestock.App.enhanceProductSelect(sel, {
               products: state.products,
               includeDormant: true,
+              allowEmpty: true,
               priceMode: 'sale',
               compact: true,
-              placeholder: 'Rechercher un produit (nom, SKU, code-barres)...'
+              placeholder: 'Taper nom, SKU ou code-barres...'
             });
+            if (picker && Number(sel.dataset.idx) === focusLineIdx) {
+              pickerToFocus = picker;
+            }
             sel.addEventListener('change', () => {
               const i = Number(sel.dataset.idx);
               const p = state.products.find(x => x.id === sel.value);
@@ -343,10 +359,19 @@
                 draft.items[i].unitPriceHT = p.salePriceHT;
                 draft.items[i].unitPriceTTC = p.salePriceTTC;
                 draft.items[i].vatRate = p.vatRate;
+              } else {
+                draft.items[i].productId = '';
+                draft.items[i].unitPriceHT = 0;
+                draft.items[i].unitPriceTTC = 0;
               }
+              focusLineIdx = -1;
               renderEditModal();
             });
           });
+          if (pickerToFocus) {
+            focusLineIdx = -1;
+            setTimeout(() => pickerToFocus.focus(), 30);
+          }
           modalEl.querySelectorAll('.es-qty').forEach(inp => inp.addEventListener('change', () => { draft.items[Number(inp.dataset.idx)].qty = Math.max(1, Number(inp.value)); renderEditModal(); }));
           modalEl.querySelectorAll('.es-price').forEach(inp => inp.addEventListener('change', () => {
             const i = Number(inp.dataset.idx);
@@ -359,6 +384,10 @@
           modalEl.querySelectorAll('.es-rm').forEach(btn => btn.addEventListener('click', () => { draft.items.splice(Number(btn.dataset.idx), 1); renderEditModal(); }));
 
           modalEl.querySelector('#es-save').addEventListener('click', () => {
+            if (draft.items.some(l => !l.productId)) {
+              global.Gestock.App.toast('Veuillez choisir un produit sur chaque ligne ajoutée (ou supprimer la ligne vide).', 'warning');
+              return;
+            }
             global.Gestock.App.confirmAction({
               title: `Confirmer la modification de ${inv.number}`,
               message: 'Les écarts de quantités seront automatiquement régularisés dans le stock IAS 2 et le solde client sera recalculé.',

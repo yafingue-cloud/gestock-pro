@@ -315,9 +315,9 @@
                   <label class="form-label">Prix Vente TTC (${F.esc(state.settings.finance.currencySymbol)})</label>
                   <input type="text" inputmode="numeric" class="input num font-semibold" id="prfm-add-price" value="" placeholder="Auto" style="text-align:right;" />
                 </div>
-                <div class="form-group" style="width:78px;margin:0;">
+                <div class="form-group" style="width:94px;margin:0;">
                   <label class="form-label">Qté</label>
-                  <input type="number" min="1" step="1" class="input num" id="prfm-add-qty" value="1" />
+                  <input type="number" min="1" step="1" inputmode="numeric" class="input num" id="prfm-add-qty" value="1" style="text-align:center;" />
                 </div>
                 <div class="form-group" style="width:78px;margin:0;">
                   <label class="form-label">Rem. %</label>
@@ -334,7 +334,7 @@
                   <tr>
                     <th>Produit</th>
                     <th class="text-right" style="width:135px;">Prix Vente TTC</th>
-                    <th class="text-center" style="width:84px;">Qté</th>
+                    <th class="text-center" style="width:96px;">Qté</th>
                     <th class="text-center" style="width:76px;">Rem %</th>
                     <th class="text-right">Total TTC</th>
                     <th style="width:36px;"></th>
@@ -354,7 +354,7 @@
                         <td class="text-right">
                           <input type="text" inputmode="numeric" class="input num font-semibold prfm-l-price" data-idx="${l.idx}" value="${l.unitPriceTTC}" style="width:120px;text-align:right;padding:4px 7px;${isCustomPrice ? 'border-color:var(--primary);background:var(--primary-soft);' : ''}" title="Prix de vente unitaire TTC modifiable" />
                         </td>
-                        <td class="text-center"><input type="number" min="1" class="input num prfm-l-qty" data-idx="${l.idx}" value="${l.qty}" style="width:68px;text-align:center;padding:4px 6px;" /></td>
+                        <td class="text-center"><input type="number" min="1" inputmode="numeric" class="input num prfm-l-qty" data-idx="${l.idx}" value="${l.qty}" style="width:84px;min-width:84px;text-align:center;padding:4px 6px;" /></td>
                         <td class="text-center"><input type="number" min="0" max="${state.settings.pos.maxDiscountPercent || 25}" class="input num prfm-l-disc" data-idx="${l.idx}" value="${l.discountPct}" style="width:60px;text-align:center;padding:4px 6px;" /></td>
                         <td class="text-right money font-bold" data-prfm-ltot="${l.idx}">${fmt(l.totalTTC)}</td>
                         <td class="text-right"><button type="button" class="btn-icon text-danger prfm-l-rm" data-idx="${l.idx}">×</button></td>
